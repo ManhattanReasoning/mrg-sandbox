@@ -45,16 +45,10 @@
 /* ---- MAC address ------------------------------------------------------- */
 
 /*
- * Per-FPGA locally-administered MAC.  FPGA_ID (0-9) is supplied at build time
- * (-DFPGA_ID=, default 0) so each board gets a distinct address; the host's
- * config.py uses the same formula: 02:00:00:00:00:(01 + fpga_id).
+ * Per-board MAC, read from the identity ROM at boot (see identity.h); the
+ * lab host patches it into the bitstream at flash time.
  */
-#ifndef FPGA_ID
-#define FPGA_ID 0
-#endif
-
-static const uint8_t fpga_mac[6] = {0x02, 0x00, 0x00, 0x00, 0x00,
-                                    0x01 + FPGA_ID};
+#include "identity.h"
 
 /* ---- TX state ---------------------------------------------------------- */
 
@@ -181,7 +175,7 @@ err_t ethernetif_init(struct netif *netif)
 {
     netif->hwaddr_len = ETH_HWADDR_LEN;
     for (int i = 0; i < ETH_HWADDR_LEN; i++)
-        netif->hwaddr[i] = fpga_mac[i];
+        netif->hwaddr[i] = board_identity.mac[i];
 
     netif->mtu   = 1500;
     netif->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_LINK_UP;

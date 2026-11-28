@@ -17,6 +17,10 @@ jobs:
         with:
           python-version: "3.12"
 
+      # oss-cad-suite so the yosys export tests and the identity patch tests
+      # (ecpunpack/ecpbram/ecppack) run instead of self-skipping.
+      - uses: YosysHQ/setup-oss-cad-suite@v3
+
       - name: Install dependencies
         # migen from git (PyPI's is broken on 3.11+) so the WishboneCDC
         # simulation tests run instead of self-skipping.
