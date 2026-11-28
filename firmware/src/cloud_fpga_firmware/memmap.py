@@ -15,6 +15,13 @@ SRAM_SIZE = 0x4000  # 16 KB -- stack and heap
 USER_BASE = 0x90000000
 USER_SIZE = 0x800  # 2 KB -- user design Wishbone region (512 x 32-bit words)
 
+# Network identity ROM: one DP16KD (512 x 32-bit words). Every bitstream is
+# built with the same random placeholder (identity_placeholder.hex); the lab
+# host swaps it for the board's identity at flash time with ecpbram.
+IDENTITY_BASE = 0xA0000000
+IDENTITY_SIZE = 0x800  # 2 KB = 512 x 32-bit words = exactly one DP16KD
+IDENTITY_WORDS = IDENTITY_SIZE // 4
+
 MAC_BASE = 0xB0000000
 MAC_SIZE = 0x2000  # LiteEth RX SRAM at +0x0000, TX SRAM at +0x1000
 
@@ -22,6 +29,7 @@ REGIONS = {
     "rom": (ROM_BASE, ROM_SIZE),
     "sram": (SRAM_BASE, SRAM_SIZE),
     "user": (USER_BASE, USER_SIZE),
+    "identity": (IDENTITY_BASE, IDENTITY_SIZE),
     "ethmac": (MAC_BASE, MAC_SIZE),
 }
 

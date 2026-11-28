@@ -11,16 +11,20 @@ Steps:
   2. Generate CSR headers and build the LiteX software libraries.
   3. Cross-compile the Wishbone-bridge firmware (make -C sw).
   4. Build the gateware with the firmware baked into ROM.
+  5. With --fpga-id N: patch board N's network identity into a copy of the
+     bitstream (cloud_fpga_firmware.identity; needs ecpunpack/ecpbram/ecppack).
 
 Usage:
     conda activate litex-ecp5      # or any env with LiteX-from-git
-    python firmware/build.py [--design ../examples/sat_solver/design.py]
+    python firmware/build.py [--design ../examples/sat_solver/design.py] \
+        [--fpga-id 0]
 
 Output:
-    /tmp/cloud-fpga-build/gateware/cloud_fpga_soc.bit
+    /tmp/cloud-fpga-build/gateware/cloud_fpga_soc.bit         (placeholder)
+    /tmp/cloud-fpga-build/gateware/cloud_fpga_soc_board0.bit  (with --fpga-id 0)
 
 Program with:
-    openFPGALoader -b ecpix5 /tmp/cloud-fpga-build/gateware/cloud_fpga_soc.bit
+    openFPGALoader -b ecpix5 /tmp/cloud-fpga-build/gateware/cloud_fpga_soc_board0.bit
 """
 
 import argparse
@@ -49,17 +53,24 @@ def main():
         "(default: the SAT solver example; top-level design auto-detected)",
     )
     parser.add_argument("--build-dir", default=DEFAULT_BUILD_DIR)
-    #10 FPGAs for now
     parser.add_argument(
         "--fpga-id",
         type=int,
-        default=0,
-        help="board id (0-9); sets the firmware MAC/IP "
-        "(02:00:00:00:00:0(1+id), 192.168.1.(101+id)) to match host config",
+        default=None,
+        help="optional board id: also write cloud_fpga_soc_board<id>.bit with "
+        "that board's identity (MAC 02:00:00:00:00:(01+id), IP "
+        "192.168.1.(101+id)) patched in, as the lab host does at flash time. "
+        "The plain cloud_fpga_soc.bit carries the placeholder and never joins "
+        "the network.",
     )
     args = parser.parse_args()
-    if not 0 <= args.fpga_id <= 9:
-        parser.error("--fpga-id must be in range 0-9")
+    if args.fpga_id is not None:
+        from cloud_fpga_firmware.identity import board_network
+
+        try:
+            board_network(args.fpga_id)
+        except ValueError as e:
+            parser.error(str(e))
 
     build_dir = args.build_dir
     sw_dir = os.path.join(FIRMWARE_DIR, "sw")
@@ -72,18 +83,30 @@ def main():
     print("[headers] generating CSR headers and LiteX libraries ...")
     build_soc(v_path, build_dir=build_dir, compile_gateware=False)
 
-    # 3. Firmware. Clean first: FPGA_ID is a -D flag, not a file, so make would
-    # otherwise reuse a firmware_rom.bin built for a different board.
+    # 3. Firmware. Clean first so a firmware_rom.bin left over from a build
+    # against different generated headers is never reused. The firmware is
+    # board-independent: it reads MAC/IP from the identity ROM at boot.
     print("[firmware] compiling firmware_rom.bin ...")
     subprocess.run(
         ["make", "-C", sw_dir, "clean", "firmware_rom.bin",
-         f"BUILD_DIR={build_dir}", f"FPGA_ID={args.fpga_id}"],
+         f"BUILD_DIR={build_dir}"],
         check=True,
     )
 
     # 4. Gateware with firmware in ROM.
     build_soc(v_path, build_dir=build_dir, rom_init_bin=rom_bin)
-    print(f"[done] {build_dir}/gateware/cloud_fpga_soc.bit")
+    bit = os.path.join(build_dir, "gateware", "cloud_fpga_soc.bit")
+    print(f"[done] {bit} (identity placeholder; patch before flashing)")
+
+    # 5. Optional: flash-time identity patch for one board.
+    if args.fpga_id is not None:
+        from cloud_fpga_firmware.identity import patch_bitstream
+
+        out = os.path.join(build_dir, "gateware",
+                           f"cloud_fpga_soc_board{args.fpga_id}.bit")
+        res = patch_bitstream(bit, args.fpga_id, out)
+        print(f"[identity] {out} (ip {res.board.ip_str}, "
+              f"mac {res.board.mac_str})")
 
 
 if __name__ == "__main__":

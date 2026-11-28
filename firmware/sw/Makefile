@@ -37,8 +37,8 @@ CFLAGS  += -I.                                  # lwipopts.h lives here
 CFLAGS  += -Iarch                               # cc.h, sys_arch.h
 CFLAGS  += -I$(LWIP_SRC)/include                # all lwIP public headers
 CFLAGS  += -DETHMAC_SLOT_SIZE=2048 -DETHMAC_RX_SLOTS=2 -DETHMAC_TX_SLOTS=2
-FPGA_ID ?= 0                                    # per-board MAC/IP (0-9); see ethernetif.c / wishbone_tcp.c
-CFLAGS  += -DFPGA_ID=$(FPGA_ID)
+# Network identity is read from the identity ROM at boot (identity.h);
+# FPGA_ID is accepted and ignored for compatibility with older callers.
 
 # ---------------------------------------------------------------------------
 # lwIP source files
@@ -97,10 +97,10 @@ firmware_rom.elf: $(ALL_OBJS) $(LIBS)
 crt0.o: crt0.S
 	$(AS) $(CFLAGS) -c -o $@ $<
 
-wishbone_tcp.o: wishbone_tcp.c
+wishbone_tcp.o: wishbone_tcp.c identity.h
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-ethernetif.o: ethernetif.c
+ethernetif.o: ethernetif.c identity.h
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 sys_arch.o: sys_arch.c

@@ -25,3 +25,8 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# The identity placeholder is loaded at SoC build time and by the flash-time
+# patch tool (cloud_fpga_firmware.identity).
+[tool.setuptools.package-data]
+cloud_fpga_firmware = ["identity_placeholder.hex"]

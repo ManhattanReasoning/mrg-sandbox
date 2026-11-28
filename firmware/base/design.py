@@ -14,9 +14,9 @@ idle board would reveal the girl from Ipanema, and nothing else.
 It is the same Wishbone B4 slave contract as examples/hello_wishbone's
 EchoSlave (hardware-verified), so the standard firmware build pipeline
 consumes it unchanged -- the only difference is the memory starts initialized
-with the lyrics instead of empty. Build it once, with a sentinel FPGA_ID whose
-MAC/IP falls outside the usable per-board range, and the resulting base.bit is
-reused as the reset image for every board.
+with the lyrics instead of empty. Build it once and patch in a sentinel board
+identity (id 64) whose MAC/IP falls outside the usable per-board range; the
+resulting base.bit is reused as the reset image for every board (README.md).
 
 Requires Amaranth >= 0.5.
 """

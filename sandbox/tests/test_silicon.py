@@ -27,9 +27,10 @@ def _patch(monkeypatch, **overrides):
         return "job-123"
 
     def poll_job(job_id, api_key, api_url, timeout=0, on_poll=None):
-        return {"status": "complete", "fpga_id": overrides.get("fpga_id", 0)}
+        return {"status": "complete", "session_id": "sess-1"}
 
-    def release_session(fpga_id, api_key, api_url):
+    def release_session(session_id, api_key, api_url):
+        calls["released_session"] = session_id
         calls["released"] = True
         return "released"
 
@@ -46,8 +47,8 @@ def test_programmed_and_released(monkeypatch):
     calls = _patch(monkeypatch)
     res = CloudSilicon(api_key="k")(b"# design\n", {})
     assert res["status"] == "programmed"
-    assert res["fpga_id"] == 0 and res["job_id"] == "job-123"
-    assert res["released"] is True and calls["released"] is True
+    assert res["session_id"] == "sess-1" and res["job_id"] == "job-123"
+    assert res["released"] is True and calls["released_session"] == "sess-1"
 
 
 def test_no_board(monkeypatch):

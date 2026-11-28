@@ -34,8 +34,11 @@ from litex.soc.interconnect import wishbone
 from migen import ClockSignal, Instance, Module, ResetSignal, Signal
 
 from .crg import CRG
+from .identity import load_placeholder
 from .memmap import (
     CONTROL_CLK_FREQ,
+    IDENTITY_BASE,
+    IDENTITY_SIZE,
     MAC_BASE,
     TIMING_TARGET_MHZ,
     USER_BASE,
@@ -131,6 +134,23 @@ class CloudFPGASoC(SoCCore):
             "user",
             self.user.bus,
             SoCRegion(origin=USER_BASE, size=USER_SIZE, cached=False),
+        )
+
+        # Network identity ROM (read-only, one DP16KD). Built with the fixed
+        # random placeholder; the lab host swaps in the board's identity at
+        # flash time (identity.patch_bitstream) and the firmware reads its
+        # MAC/IP from here at boot. The name generates IDENTITY_BASE in
+        # generated/mem.h.
+        self.submodules.identity = wishbone.SRAM(
+            IDENTITY_SIZE,
+            read_only=True,
+            init=load_placeholder(),
+            name="identity",
+        )
+        self.bus.add_slave(
+            "identity",
+            self.identity.bus,
+            SoCRegion(origin=IDENTITY_BASE, size=IDENTITY_SIZE, cached=False, mode="r"),
         )
 
         # Heartbeat: LED 0 blinks at ~1.5 Hz (active low).

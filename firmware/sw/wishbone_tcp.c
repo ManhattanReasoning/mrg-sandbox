@@ -53,18 +53,12 @@ void  ethernetif_input(struct netif *netif);
 /* ---- Network configuration --------------------------------------------- */
 
 /*
- * Per-FPGA static IP.  FPGA_ID (0-9) is supplied at build time (-DFPGA_ID=,
- * default 0); the host's config.py uses the same formula: 192.168.1.(101 +
- * fpga_id).
+ * Per-board static IP and MAC come from the identity ROM (see identity.h),
+ * patched into the bitstream by the lab host at flash time.
  */
-#ifndef FPGA_ID
-#define FPGA_ID 0
-#endif
+#include "identity.h"
 
-#define FPGA_IP0  192
-#define FPGA_IP1  168
-#define FPGA_IP2    1
-#define FPGA_IP3  (101 + FPGA_ID)
+struct board_identity board_identity;
 
 #define BRIDGE_PORT  1234
 
@@ -339,6 +333,14 @@ int main(void)
     timer0_load_write(0xffffffff);
     timer0_en_write(1);
 
+    /* No valid identity (unpatched placeholder): never join the network,
+     * so an unpatched bitstream cannot claim any board's MAC/IP.
+     * 0x0A (D7+D9): halted, no identity. */
+    if (!identity_load()) {
+        debug_leds_out_write(0x0A);
+        while (1) ;
+    }
+
     lwip_init();
 
     /* Bit 1 (D7): lwIP initialised */
@@ -346,7 +348,8 @@ int main(void)
 
     struct netif netif;
     ip4_addr_t ipaddr, netmask, gateway;
-    IP4_ADDR(&ipaddr,  FPGA_IP0, FPGA_IP1, FPGA_IP2, FPGA_IP3);
+    IP4_ADDR(&ipaddr,  board_identity.ip[0], board_identity.ip[1],
+                       board_identity.ip[2], board_identity.ip[3]);
     IP4_ADDR(&netmask, 255, 255, 255, 0);
     IP4_ADDR(&gateway, 192, 168,   1,   1);
 

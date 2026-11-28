@@ -42,11 +42,111 @@ there is no separate `.lpf` file.
 | Device | IP | MAC |
 |--------|----|----|
 | Host-side interface | 192.168.1.1 (dev) / 192.168.1.10 (cluster, see infra/netplan) | OS-assigned |
-| FPGA node n | 192.168.1.101 + n | `02:00:00:00:00:0(1+n)` |
+| FPGA board n | 192.168.1.(101 + n) | `02:00:00:00:00:(01 + n)` (hex) |
 
 FPGA MACs are locally-administered unicast (`02:` prefix). Never reuse
 the host adapter's MAC for an FPGA: the OS silently discards ARP replies
 that appear to come from its own MAC.
+
+A board's address is not compiled in: it is patched into the bitstream at
+flash time from the board's id (next section).
+
+## Board identity
+
+Every SoC bitstream is board-independent. The board's network identity lives
+in its own small read-only memory, patched in by the lab host when it flashes
+a board, so a build never needs to know which board it will land on.
+
+**Identity ROM.** 512 x 32-bit words at `IDENTITY_BASE = 0xA0000000`
+(`IDENTITY_SIZE = 0x800`, uncached, read-only; `memmap.py`, LiteX
+`wishbone.SRAM(read_only=True)`). It maps to exactly one DP16KD in 512x36
+mode (about +78 LUTs, +2 FFs; no timing impact). LiteX emits
+`IDENTITY_BASE`/`IDENTITY_SIZE` in `generated/mem.h` and
+`gateware/cloud_fpga_soc_identity.init`.
+
+**Placeholder.** Every build initialises the ROM with
+`src/cloud_fpga_firmware/identity_placeholder.hex`: 512 random words,
+generated once with `ecpbram -g identity_placeholder.hex -w 32 -d 512 -s
+1296191305`, sha256
+`e54a7cffc8d2a54a770774b89a03d968002ca0e68c7a33223a90e2660201a54d`. All 32
+bit-columns are distinct, which is what lets `ecpbram` find this one BRAM in
+a packed bitstream. **It is fixed forever**: the lab host pins the same bytes
+by sha256, so changing it breaks flashing.
+
+**Identity image** (`identity_<id>.hex`, 512 lines of 8 hex digits; word n is
+the 32-bit value at `IDENTITY_BASE + 4n`):
+
+| Word | Value | Example, id 0 |
+|------|-------|---------------|
+| 0 | magic `0x4D524749` ("MRGI") | `4d524749` |
+| 1 | version, `1` | `00000001` |
+| 2 | board id | `00000000` |
+| 3 | IPv4, big-endian: `0xC0A80100 \| (101 + id)` | `c0a80165` |
+| 4 | MAC bytes 0..1 in the low 16 bits; high 16 bits must be 0 | `00000200` |
+| 5 | MAC bytes 2..5, big-endian | `00000001` |
+| 6 | check: `~(w0 ^ w1 ^ w2 ^ w3 ^ w4 ^ w5)` | `7205bbd3` |
+| 7..511 | `~placeholder[n]` (bitwise NOT of the placeholder word) | |
+
+The NOT-placeholder padding is required, not cosmetic: it keeps every
+bit-column of the image unique, so the identity can be located again to
+verify a patched bitstream, and no part of the image equals the placeholder.
+With zero padding `ecpbram` fails ("Conflicting from pattern for bit slice").
+Ids run 0..153 (the last address the formula gives is 192.168.1.254).
+
+**Firmware.** `sw/identity.h` reads words 0..6 at boot and checks the magic,
+version, check word and the MAC high half. On failure (e.g. an unpatched
+placeholder bitstream) the firmware halts before `lwip_init` with debug LEDs
+`0x0A` (D7 + D9) and never joins the network, so an unpatched bitstream cannot
+claim any board's address. Otherwise it uses the decoded MAC and IP.
+
+**Flash-time patch.** `python -m cloud_fpga_firmware.identity patch in.bit
+<id> -o out.bit` (or `identity.patch_bitstream()`; stdlib only, needs
+prjtrellis' `ecpunpack`, `ecpbram`, `ecppack`):
+
+1. `ecpunpack in.bit in.config`. Always unpack the bitstream itself; the
+   LiteX-written `gateware/*.config` is not byte-identical.
+2. `ecpbram -i in.config -o out.config -f identity_placeholder.hex -t
+   identity_<id>.hex`.
+3. Compare the configs. `ecpbram` exits 0 and changes nothing when the
+   placeholder is absent, so its exit code proves nothing. Refuse (exit 2)
+   when nothing changed, or when the changes are not confined to a single
+   `.bram_init` block (a user design that embeds the placeholder words too).
+4. `ecppack --bootaddr 0 --compress out.config out.bit` (LiteX's flags).
+5. Verify: re-unpack `out.bit`, which must equal `out.config`; swapping the
+   identity back to the placeholder must reproduce `in.config` exactly.
+
+`python -m cloud_fpga_firmware.identity hex <id>` prints the identity image.
+A patch of a full SoC bitstream takes about 12 s natively on an
+Apple-silicon Mac; each tool run is capped at 600 s and a timeout is a
+refusal. Keep the pristine upload and always patch from it: a patched
+bitstream no longer contains the placeholder, so patching it again is
+refused (and `patch_bitstream` refuses to overwrite its own input). The
+output is written atomically. `firmware/build.py --fpga-id N` runs the same patch for
+manual bring-up.
+
+**What the placeholder check does and does not prove.** It stops cloud-build
+mistakes and naive address spoofing: a bitstream without the identity ROM
+cannot be flashed. It does not stop a determined local uploader, who controls
+the whole bitstream and could include a placeholder BRAM while running
+firmware that ignores it. A host that needs that guarantee should also check,
+after flashing, that the board answers only at its expected IP and MAC.
+
+**Compatibility and rollout order.** Bitstreams built before the identity ROM
+(firmware compiled with `-DFPGA_ID=<slot>`, e.g. the committed `base.bit`, or
+any build from an image that predates this change) contain no placeholder, so
+the patch refuses them with "placeholder not found"; they still answer at
+their compiled slot address. Conversely, a bitstream built with the identity
+ROM and flashed *without* the patch never joins the network (LED `0x0A`). So:
+
+1. The lab host must patch at flash time before any build image with the
+   identity ROM is used, i.e. before the cloud build image's `SANDBOX_TAG`
+   (and `mrg-local-build`, which derives from it) moves to such an image.
+2. While older bitstreams may still arrive (in-flight jobs, users with an
+   older local build image), the host should treat "placeholder not found"
+   on an upload as a legacy bitstream and flash it unpatched at its build
+   slot's address, rather than failing the job. That fallback trusts the
+   compiled address, so the anti-spoofing check only holds once it is
+   removed; remove it when legacy builds have drained.
 
 ## Toolchain install
 
@@ -72,8 +172,8 @@ brew install riscv64-elf-gcc
 
 ```sh
 conda activate litex-ecp5
-python firmware/build.py                 # defaults to the SAT solver example
-openFPGALoader -b ecpix5 /tmp/cloud-fpga-build/gateware/cloud_fpga_soc.bit
+python firmware/build.py --fpga-id 0     # defaults to the SAT solver example
+openFPGALoader -b ecpix5 /tmp/cloud-fpga-build/gateware/cloud_fpga_soc_board0.bit
 ```
 
 ## LED codes
@@ -86,7 +186,9 @@ openFPGALoader -b ecpix5 /tmp/cloud-fpga-build/gateware/cloud_fpga_soc.bit
 | D8 (debug bit 2) | request received |
 | D9 (debug bit 3) | listening / response sent |
 
-Healthy idle after boot: D5 blinking, D6 + D7 + D9 on.
+Healthy idle after boot: D5 blinking, D6 + D7 + D9 on. D7 + D9 on with D6
+off (code `0x0A`) means the firmware found no valid identity and halted:
+the bitstream was flashed without the identity patch.
 
 ## Host network setup (macOS dev machine; resets on reboot)
 
