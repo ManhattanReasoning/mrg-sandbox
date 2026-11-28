@@ -116,9 +116,12 @@ prjtrellis' `ecpunpack`, `ecpbram`, `ecppack`):
    identity back to the placeholder must reproduce `in.config` exactly.
 
 `python -m cloud_fpga_firmware.identity hex <id>` prints the identity image.
-A patch of a full SoC bitstream takes about 12 s natively on an Apple-silicon Mac. Keep the pristine upload and always patch
-from it: a patched bitstream no longer contains the placeholder, so patching
-it again is refused. `firmware/build.py --fpga-id N` runs the same patch for
+A patch of a full SoC bitstream takes about 12 s natively on an
+Apple-silicon Mac; each tool run is capped at 600 s and a timeout is a
+refusal. Keep the pristine upload and always patch from it: a patched
+bitstream no longer contains the placeholder, so patching it again is
+refused (and `patch_bitstream` refuses to overwrite its own input). The
+output is written atomically. `firmware/build.py --fpga-id N` runs the same patch for
 manual bring-up.
 
 **What the placeholder check does and does not prove.** It stops cloud-build
@@ -127,6 +130,23 @@ cannot be flashed. It does not stop a determined local uploader, who controls
 the whole bitstream and could include a placeholder BRAM while running
 firmware that ignores it. A host that needs that guarantee should also check,
 after flashing, that the board answers only at its expected IP and MAC.
+
+**Compatibility and rollout order.** Bitstreams built before the identity ROM
+(firmware compiled with `-DFPGA_ID=<slot>`, e.g. the committed `base.bit`, or
+any build from an image that predates this change) contain no placeholder, so
+the patch refuses them with "placeholder not found"; they still answer at
+their compiled slot address. Conversely, a bitstream built with the identity
+ROM and flashed *without* the patch never joins the network (LED `0x0A`). So:
+
+1. The lab host must patch at flash time before any build image with the
+   identity ROM is used, i.e. before the cloud build image's `SANDBOX_TAG`
+   (and `mrg-local-build`, which derives from it) moves to such an image.
+2. While older bitstreams may still arrive (in-flight jobs, users with an
+   older local build image), the host should treat "placeholder not found"
+   on an upload as a legacy bitstream and flash it unpatched at its build
+   slot's address, rather than failing the job. That fallback trusts the
+   compiled address, so the anti-spoofing check only holds once it is
+   removed; remove it when legacy builds have drained.
 
 ## Toolchain install
 

@@ -7,6 +7,7 @@ mirrored by parse_identity, so the round-trip here guards the format.
 """
 
 import hashlib
+import sys
 
 import pytest
 
@@ -89,16 +90,18 @@ def test_identity_layout(board_id):
     assert words[7:] == [~w & 0xFFFFFFFF for w in PLACEHOLDER[7:]]
 
 
-@pytest.mark.parametrize("board_id", [0, 64, 153])
+@pytest.mark.parametrize("board_id", range(ident.MAX_BOARD_ID + 1))
 def test_identity_columns_unique(board_id):
+    # ecpbram matches 512-deep bit slices (one per bit column of a 512-word
+    # image) independently in every BRAM. Every valid id's image must have 32
+    # distinct slices (else "Conflicting from pattern" when verifying or
+    # reverting a patch), and none of them may equal a placeholder slice
+    # (else re-patching an already patched bitstream would partly match and
+    # slip past the "placeholder not found" refusal).
     words = ident.identity_words(board_id, PLACEHOLDER)
-    assert len(set(_columns(words))) == 32
-    # Each 256-word half (one DP16KD .bram_init block is half the memory in
-    # Trellis config lines) is itself uniquely locatable and not the
-    # placeholder.
-    for lo, hi in ((0, 256), (256, 512)):
-        assert len(set(_columns(words, lo, hi))) == 32
-        assert words[lo:hi] != PLACEHOLDER[lo:hi]
+    cols = _columns(words)
+    assert len(set(cols)) == 32
+    assert not set(cols) & set(_columns(PLACEHOLDER))
 
 
 @pytest.mark.parametrize("board_id", [0, 7, 64, 153])
@@ -181,3 +184,17 @@ def test_changed_lines_and_blocks():
     assert None in ident._bram_blocks(lines, ident._changed(lines, patched))
     with pytest.raises(ident.IdentityPatchError):
         ident._changed(lines, lines[:-1])
+
+
+def test_tool_timeout_is_a_refusal():
+    # A wedged prjtrellis tool must fail the flash, not hang the host.
+    with pytest.raises(ident.IdentityPatchError, match="timed out"):
+        ident._run([sys.executable, "-c", "import time; time.sleep(5)"], timeout=0.2)
+
+
+def test_patch_refuses_in_place_before_running_tools(tmp_path):
+    bit = tmp_path / "in.bit"
+    bit.write_bytes(b"pristine")
+    with pytest.raises(ValueError, match="differ"):
+        ident.patch_bitstream(bit, 0, bit, tool_dir=tmp_path)
+    assert bit.read_bytes() == b"pristine"

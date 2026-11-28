@@ -110,3 +110,12 @@ def test_cli_patch_exit_codes(bits, tmp_path, capsys):
 def test_missing_tool_reported(bits, tmp_path):
     with pytest.raises(FileNotFoundError, match="ecpunpack"):
         ident.patch_bitstream(bits["one"], 0, tmp_path / "x.bit", tool_dir=tmp_path)
+
+
+def test_patch_in_place_is_refused(bits, tmp_path):
+    # Overwriting the pristine upload would make it impossible to re-patch.
+    src = tmp_path / "in.bit"
+    shutil.copyfile(bits["one"], src)
+    with pytest.raises(ValueError, match="differ"):
+        ident.patch_bitstream(src, 0, src)
+    assert src.read_bytes() == bits["one"].read_bytes()

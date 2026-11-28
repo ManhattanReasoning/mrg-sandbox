@@ -29,6 +29,7 @@ CLI:
 
 import argparse
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
@@ -55,6 +56,11 @@ PLACEHOLDER_SHA256 = (
 
 # Same packing flags LiteX's trellis flow uses (build_cloud_fpga_soc.sh).
 ECPPACK_FLAGS = ("--bootaddr", "0", "--compress")
+
+# Upper bound on each prjtrellis tool run. A full-SoC unpack/pack takes
+# seconds natively; this only exists so a wedged tool fails the flash instead
+# of hanging the host's flash path forever.
+TOOL_TIMEOUT_S = 600
 
 # One DP16KD's ".bram_init" block in a Trellis config is 256 text lines.
 BRAM_INIT_LINES = 256
@@ -221,8 +227,13 @@ def _tool(name: str, tool_dir) -> str:
     return path
 
 
-def _run(cmd: list[str]) -> None:
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+def _run(cmd: list[str], timeout: float = TOOL_TIMEOUT_S) -> None:
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise IdentityPatchError(
+            f"{Path(cmd[0]).name} timed out after {timeout:g} s"
+        ) from e
     if proc.returncode != 0:
         tail = (proc.stderr or proc.stdout).strip().splitlines()[-5:]
         raise IdentityPatchError(
@@ -268,8 +279,15 @@ def patch_bitstream(
     (e.g. an already-patched bitstream, or one built without the identity
     memory), when it matches more than one BRAM, or when the repacked
     bitstream fails verification. Always patch the pristine upload: a patched
-    bitstream no longer contains the placeholder.
+    bitstream no longer contains the placeholder. ``out_bit`` must therefore
+    differ from ``in_bit``; it is written atomically (temp file + rename), so
+    a crash never leaves a truncated bitstream behind.
     """
+    if Path(out_bit).resolve() == Path(in_bit).resolve():
+        raise ValueError(
+            "out_bit must differ from in_bit: keep the pristine placeholder "
+            "bitstream, a patched one cannot be patched again"
+        )
     ecpunpack = _tool("ecpunpack", tool_dir)
     ecpbram = _tool("ecpbram", tool_dir)
     ecppack = _tool("ecppack", tool_dir)
@@ -319,7 +337,10 @@ def patch_bitstream(
         if back_cfg.read_text().splitlines() != before:
             raise IdentityPatchError("verify: identity not found in patched bitstream")
 
-        shutil.copyfile(packed, out_bit)
+        out_path = Path(out_bit)
+        partial = out_path.with_name(f".{out_path.name}.partial")
+        shutil.copyfile(packed, partial)
+        os.replace(partial, out_path)
 
     return PatchResult(
         board=board_network(board_id),
