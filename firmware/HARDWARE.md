@@ -116,7 +116,7 @@ prjtrellis' `ecpunpack`, `ecpbram`, `ecppack`):
    identity back to the placeholder must reproduce `in.config` exactly.
 
 `python -m cloud_fpga_firmware.identity hex <id>` prints the identity image.
-A patch takes about 10 s natively. Keep the pristine upload and always patch
+A patch of a full SoC bitstream takes about 12 s natively on an Apple-silicon Mac. Keep the pristine upload and always patch
 from it: a patched bitstream no longer contains the placeholder, so patching
 it again is refused. `firmware/build.py --fpga-id N` runs the same patch for
 manual bring-up.
