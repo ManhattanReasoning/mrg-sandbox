@@ -1,4 +1,7 @@
 # The local RL sandbox image: FPGA toolchain + cloud_fpga_firmware + mrg_build.
+# It also carries the full design -> bitstream pipeline
+# (`python -m cloud_fpga_firmware.compiler`), the same code the cloud builds run;
+# `mrg run --local` builds with it.
 # Agents run `python -m mrg_build --design design.py --mode synth|pnr` in here to
 # get synth/PnR reports with no cloud or board. This same pinned image is what a
 # future cloud build server should be built from, so local reports match builds.
@@ -95,6 +98,11 @@ shutil.rmtree(pkg / "bench", ignore_errors=True)
 (pkg / "cloud.py").unlink(missing_ok=True)
 print("stripped mrg.cloud + mrg.bench from the sandbox image")
 PY
+# Where cloud_fpga_firmware.compiler finds the firmware C sources and the
+# interpreter that has LiteX/amaranth (both are in this image).
+ENV FIRMWARE_SW_DIR=/opt/app/firmware/sw
+ENV FIRMWARE_PYTHON=/opt/venv/bin/python
+
 # mrg_build is sandbox-local (not published); put it on the path so the SDK's
 # `mrg synth` / `mrg pnr` (and `python -m mrg_build`) can import it.
 ENV PYTHONPATH=/opt/app/sandbox
