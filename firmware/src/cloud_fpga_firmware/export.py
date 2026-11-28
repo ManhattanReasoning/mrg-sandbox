@@ -67,6 +67,62 @@ VERILOG_WB_PORTS = {
 }
 
 
+# Declares the ECP5 primitives (DP16KD and the rest) so a design may
+# instantiate them: `hierarchy -check` rejects any module it hasn't seen.
+# -nooverwrite keeps a user module that happens to share a library name.
+_READ_ECP5_CELLS = (
+    "read_verilog -lib -nooverwrite +/ecp5/cells_sim.v +/ecp5/cells_bb.v\n"
+)
+
+# Memories deeper than this lose an all-zero initialiser (see
+# _drop_large_zero_inits). Smaller ones export quickly and are left alone.
+_ZERO_INIT_MIN_WORDS = 1024
+
+# One memory write port or initialiser cell in RTLIL, with its attributes.
+_RTLIL_MEMORY_CELL = re.compile(
+    r"(?:^[ \t]*attribute [^\n]*\n)*"
+    r"^[ \t]*cell \$mem(?:wr|init)_v2 [^\n]*\n"
+    r"(?:^(?![ \t]*end$)[^\n]*\n)*"
+    r"^[ \t]*end\n",
+    re.MULTILINE,
+)
+
+
+def _drop_large_zero_inits(rtlil):
+    """Remove the all-zero initialisers of large writable memories from RTLIL.
+
+    Amaranth initialises every Memory, zeros included, and write_verilog
+    spells that out one line per word. Yosys takes roughly quadratic time to
+    read it back: a design using most of the block RAM runs out of memory.
+    ECP5 block RAM powers up zeroed anyway, so the initialiser says nothing.
+
+    Kept: initialisers with any non-zero bit, those of memories no deeper than
+    _ZERO_INIT_MIN_WORDS, and those of memories that are never written.
+    """
+
+    def strip(module):
+        cells = list(_RTLIL_MEMORY_CELL.finditer(module))
+        written = {
+            _memid(cell[0]) for cell in cells if "cell $memwr_v2 " in cell[0]
+        }
+        for cell in reversed(cells):
+            text = cell[0]
+            if "cell $meminit_v2 " not in text or _memid(text) not in written:
+                continue
+            words = re.search(r"parameter \\WORDS (\d+)$", text, re.MULTILINE)
+            zero = re.search(r"connect \\DATA \d+'0+$", text, re.MULTILINE)
+            if words and zero and int(words[1]) > _ZERO_INIT_MIN_WORDS:
+                module = module[: cell.start()] + module[cell.end() :]
+        return module
+
+    # Memory names are only unique within a module.
+    return "".join(map(strip, re.split(r"(?m)^(?=module )", rtlil)))
+
+
+def _memid(cell):
+    return re.search(r"parameter \\MEMID (.+)$", cell, re.MULTILINE)[1]
+
+
 def _verilog_wb_contract_str():
     return ", ".join(
         f"{name}[{width}] ({direction})"
@@ -210,6 +266,7 @@ def export_verilog_design(design_path, out_dir, top=None, sources=(), include_di
     ys_path = os.path.join(out_dir, "user_design.ys")
     with open(ys_path, "w") as f:
         f.write(_read_verilog(design_path, sources, include_dirs))
+        f.write(_READ_ECP5_CELLS)
         f.write(f"hierarchy -check -top {resolved_top}\n")
         f.write("proc; opt\n")
         f.write(f"rename {resolved_top} user_design\n")
@@ -308,12 +365,13 @@ def export_user_design(design_path, out_dir, project_root=None):
     v_path = os.path.join(out_dir, "user_design.v")
 
     with open(il_path, "w") as f:
-        f.write(convert(dut, ports=design_ports(dut)))
+        f.write(_drop_large_zero_inits(convert(dut, ports=design_ports(dut))))
 
     # Script file rather than -p so paths with spaces survive.
     ys_path = os.path.join(out_dir, "user_design.ys")
     with open(ys_path, "w") as f:
         f.write(f'read_rtlil "{il_path}"\n')
+        f.write(_READ_ECP5_CELLS)
         f.write("hierarchy -check -top top\n")
         f.write("proc; opt\n")
         f.write("rename top user_design\n")
