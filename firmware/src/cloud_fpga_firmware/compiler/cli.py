@@ -69,6 +69,7 @@ def build(
     nextpnr_seed: int | None = None,
     nextpnr_placer: str | None = None,
     built_hz: int | None = None,
+    solve_cycle_counter: bool = False,
 ) -> dict:
     """Build ``design_path`` and pack its clock variants; return the result document.
 
@@ -88,6 +89,7 @@ def build(
             nextpnr_seed=nextpnr_seed,
             nextpnr_placer=nextpnr_placer,
             timeline_path=timeline_path,
+            solve_cycle_counter=solve_cycle_counter,
         )
     except BuildError as exc:
         # The stage that failed owns the log; the pipeline stopped there.
@@ -169,6 +171,12 @@ def _parser() -> argparse.ArgumentParser:
         type=int,
         help="user clock the build is made at; enables clock variants",
     )
+    p.add_argument(
+        "--solve-cycle-counter",
+        action="store_true",
+        help="build the SoC with the FPSAT solve-cycle counter (words 10-11 "
+        "answered by the SoC wrapper); also on when MRG_SOLVE_CYCLE_COUNTER=1",
+    )
     return p
 
 
@@ -191,6 +199,7 @@ def main(argv: list[str] | None = None) -> int:
         nextpnr_seed=args.nextpnr_seed,
         nextpnr_placer=args.nextpnr_placer,
         built_hz=args.built_hz,
+        solve_cycle_counter=args.solve_cycle_counter,
     )
     write_result(args.result, document)
     return 0

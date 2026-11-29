@@ -19,6 +19,11 @@ CLI (the contract expected by the orchestrator's compiler/stages.py):
 
     python -m cloud_fpga_firmware.soc --user-design user_design.v \
         [--build-dir DIR] [--rom-init firmware_rom.bin] [--headers-only]
+
+Opt-in: MRG_SOLVE_CYCLE_COUNTER=1 in the environment builds the SoC with the
+FPSAT solve-cycle counter (solve_counter.py; FPSAT register map v1 sections
+3.8 and 9), which answers words 10-11 of the user region itself. Unset (the
+default), all 512 words are forwarded to user_design unchanged.
 """
 
 import argparse
@@ -40,11 +45,13 @@ from .memmap import (
     IDENTITY_BASE,
     IDENTITY_SIZE,
     MAC_BASE,
+    SOLVE_CYCLE_COUNTER,
     TIMING_TARGET_MHZ,
     USER_BASE,
     USER_SIZE,
 )
 from .platform import ECP5EvalPlatform
+from .solve_counter import SolveCycleCounter
 from .wb_cdc import WishboneCDC
 
 DEFAULT_BUILD_DIR = "/tmp/cloud-fpga-build"
@@ -58,30 +65,46 @@ class UserDesignWrapper(Module):
     rest of the SoC stays on the fixed control clock. ``self.bus`` is the
     cd_sys-facing side of the WishboneCDC bridge -- that is what the SoC
     interconnect sees.
+
+    With ``solve_cycle_counter`` (opt-in; default from MRG_SOLVE_CYCLE_COUNTER,
+    see memmap.SOLVE_CYCLE_COUNTER) a SolveCycleCounter sits between the
+    CDC's cd_user side and user_design and answers words 10-11 itself (FPSAT
+    register map v1, section 9). Off, the CDC drives user_design directly,
+    exactly as before.
     """
 
-    def __init__(self):
+    def __init__(self, solve_cycle_counter=None):
+        if solve_cycle_counter is None:
+            solve_cycle_counter = SOLVE_CYCLE_COUNTER
         self.bus = wishbone.Interface(data_width=32, adr_width=9)
         user_bus = wishbone.Interface(data_width=32, adr_width=9)
         self.submodules.cdc = WishboneCDC(self.bus, user_bus)
+        if solve_cycle_counter:
+            entry_bus = wishbone.Interface(data_width=32, adr_width=9)
+            self.submodules.solve_counter = SolveCycleCounter(user_bus, entry_bus)
+        else:
+            entry_bus = user_bus
+        # cd_user side of the CDC, and the bus user_design is wired to (the
+        # same object when the counter is off).
+        self.user_bus, self.entry_bus = user_bus, entry_bus
 
         self.specials += Instance(
             "user_design",
             i_clk=ClockSignal("user"),
             i_rst=ResetSignal("user"),
-            i_wb_cyc=user_bus.cyc,
-            i_wb_stb=user_bus.stb,
-            i_wb_we=user_bus.we,
-            i_wb_adr=user_bus.adr,
-            i_wb_dat_w=user_bus.dat_w,
-            i_wb_sel=user_bus.sel,
-            o_wb_dat_r=user_bus.dat_r,
-            o_wb_ack=user_bus.ack,
+            i_wb_cyc=entry_bus.cyc,
+            i_wb_stb=entry_bus.stb,
+            i_wb_we=entry_bus.we,
+            i_wb_adr=entry_bus.adr,
+            i_wb_dat_w=entry_bus.dat_w,
+            i_wb_sel=entry_bus.sel,
+            o_wb_dat_r=entry_bus.dat_r,
+            o_wb_ack=entry_bus.ack,
         )
 
 
 class CloudFPGASoC(SoCCore):
-    def __init__(self, platform, rom_init=None):
+    def __init__(self, platform, rom_init=None, solve_cycle_counter=None):
         SoCCore.__init__(
             self,
             platform,
@@ -129,7 +152,7 @@ class CloudFPGASoC(SoCCore):
 
         # User design region. The name "user" generates USER_BASE in
         # generated/mem.h, which the Wishbone-bridge firmware uses.
-        self.submodules.user = UserDesignWrapper()
+        self.submodules.user = UserDesignWrapper(solve_cycle_counter)
         self.bus.add_slave(
             "user",
             self.user.bus,

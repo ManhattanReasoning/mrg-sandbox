@@ -55,8 +55,15 @@ _GATEWARE_MAX_MEMORY_MB = int(os.environ.get("BUILD_MAX_MEMORY_MB", "8192"))
 _STAGE_MAX_MEMORY_MB = int(os.environ.get("BUILD_STAGE_MAX_MEMORY_MB", "8192"))
 
 
+#: Env var that turns on the SoC's FPSAT solve-cycle counter
+#: (cloud_fpga_firmware.memmap.SOLVE_CYCLE_COUNTER). Off when unset.
+SOLVE_CYCLE_COUNTER_ENV = "MRG_SOLVE_CYCLE_COUNTER"
+
+
 def _clk_env(
-    sys_clk_freq: int | None, timing_target_mhz: float | None = None
+    sys_clk_freq: int | None,
+    timing_target_mhz: float | None = None,
+    solve_cycle_counter: bool = False,
 ) -> dict[str, str] | None:
     """Env overrides that re-target the SoC compute clock and PnR timing.
 
@@ -66,9 +73,15 @@ def _clk_env(
     build defaults it to the sys clock when unset. Both are forwarded as env
     vars (mirroring how sys_clk_freq already reaches the in-image build) rather
     than CLI flags, so an image that predates them simply ignores the extra
-    vars instead of erroring. Returns None when neither override is set.
+    vars instead of erroring. ``solve_cycle_counter`` sets
+    MRG_SOLVE_CYCLE_COUNTER=1, which memmap reads the same way to put the FPSAT
+    solve-cycle counter into the SoC wrapper (it changes the SoC, not the
+    clock, but rides the same env path for the same reason). Returns None
+    when no override is set.
     """
     env: dict[str, str] = {}
+    if solve_cycle_counter:
+        env[SOLVE_CYCLE_COUNTER_ENV] = "1"
     if sys_clk_freq:
         env["MRG_SYS_CLK_FREQ"] = str(sys_clk_freq)
     if timing_target_mhz:
@@ -186,7 +199,11 @@ def export_design(design_path: Path, build_dir: Path, top: str | None = None) ->
 
 
 def generate_headers(
-    user_verilog: Path, build_dir: Path, sys_clk_freq: int | None = None
+    user_verilog: Path,
+    build_dir: Path,
+    sys_clk_freq: int | None = None,
+    *,
+    solve_cycle_counter: bool = False,
 ) -> None:
     """Assemble the SoC around the user design and generate CSR headers.
 
@@ -197,6 +214,9 @@ def generate_headers(
         user_verilog: Path to user_design.v from export_design.
         build_dir: Scratch build directory passed to the LiteX builder.
         sys_clk_freq: Optional compute-clock override (Hz); see _clk_env.
+        solve_cycle_counter: Build the SoC with the FPSAT solve-cycle
+            counter (opt-in); see _clk_env. Passed to both SoC stages so the
+            headers are generated from the same SoC the gateware builds.
 
     Raises:
         SoCBuildError: If the LiteX SoC build fails.
@@ -216,7 +236,7 @@ def generate_headers(
         cwd=build_dir,
         timeout=_SYNTH_TIMEOUT,
         max_memory_mb=_STAGE_MAX_MEMORY_MB,
-        extra_env=_clk_env(sys_clk_freq),
+        extra_env=_clk_env(sys_clk_freq, solve_cycle_counter=solve_cycle_counter),
     )
     if not result.success:
         raise SoCBuildError(
@@ -291,6 +311,7 @@ def build_gateware(
     nextpnr_placer: str | None = None,
     tool_shim_dir: Path | None = None,
     timeline_path: Path | None = None,
+    solve_cycle_counter: bool = False,
 ) -> Path:
     """Build the gateware with the firmware baked into ROM.
 
@@ -317,6 +338,8 @@ def build_gateware(
             stage's PATH so each tool is timed on the stage timeline and the
             nextpnr knobs take effect. None runs the toolchain bare.
         timeline_path: Stage timeline file the shims append to.
+        solve_cycle_counter: Put the FPSAT solve-cycle counter (register map
+            v1 words 10-11) into the SoC wrapper; see _clk_env. Off by default.
 
     Returns:
         Path to the final cloud_fpga_soc.bit.
@@ -326,7 +349,9 @@ def build_gateware(
         BuildTimeoutError: If the stage exceeds ``timeout``.
     """
     budget = _GATEWARE_TIMEOUT if timeout is None else timeout
-    extra_env = dict(_clk_env(sys_clk_freq, timing_target_mhz) or {})
+    extra_env = dict(
+        _clk_env(sys_clk_freq, timing_target_mhz, solve_cycle_counter) or {}
+    )
     if tool_shim_dir is not None:
         extra_env.update(
             shim_env(

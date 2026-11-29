@@ -131,3 +131,22 @@ class TestNextpnrKnobsViaShims:
             _gateware(tmp_path, nextpnr_seed=3)
         assert sandbox[0][1]["extra_env"] is None
         assert "tool shims are disabled" in caplog.text
+
+
+class TestSolveCycleCounter:
+    """The opt-in counter rides both SoC stages' env; off, nothing is set."""
+
+    def test_off_by_default(self, sandbox, tmp_path):
+        _gateware(tmp_path)
+        env = sandbox[0][1]["extra_env"] or {}
+        assert stages.SOLVE_CYCLE_COUNTER_ENV not in env
+
+    def test_gateware_stage(self, sandbox, tmp_path):
+        _gateware(tmp_path, solve_cycle_counter=True)
+        assert sandbox[0][1]["extra_env"][stages.SOLVE_CYCLE_COUNTER_ENV] == "1"
+
+    def test_headers_stage(self, sandbox, tmp_path):
+        stages.generate_headers(
+            tmp_path / "user_design.v", tmp_path / "work", solve_cycle_counter=True
+        )
+        assert sandbox[0][1]["extra_env"] == {stages.SOLVE_CYCLE_COUNTER_ENV: "1"}
