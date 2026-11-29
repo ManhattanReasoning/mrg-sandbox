@@ -54,3 +54,15 @@ SYS_CLK_FREQ = int(os.environ.get("MRG_SYS_CLK_FREQ", 50_000_000))
 TIMING_TARGET_MHZ = float(
     os.environ.get("MRG_TIMING_TARGET_MHZ", SYS_CLK_FREQ / 1e6)
 )
+
+# FPSAT solve-cycle counter (FPSAT register map v1, sections 3.8 and 9):
+# MRG_SOLVE_CYCLE_COUNTER=1 puts soc.UserDesignWrapper's SolveCycleCounter
+# between the CDC bridge and user_design, so words 10-11 of the user region
+# are answered by the SoC instead of the entry. Off by default: without it
+# every one of the 512 words is forwarded to the user design unchanged.
+SOLVE_CYCLE_COUNTER = os.environ.get("MRG_SOLVE_CYCLE_COUNTER", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)

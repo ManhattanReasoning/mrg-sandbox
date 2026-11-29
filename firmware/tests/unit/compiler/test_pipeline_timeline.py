@@ -69,6 +69,17 @@ class TestSuccess:
         result = run_pipeline(tmp_path / "design.py", tmp_path / "work")
         assert result.logs["build_gateware"] == ""
 
+    def test_solve_cycle_counter_reaches_both_soc_stages(self, stages, tmp_path):
+        seen, _ = stages
+        run_pipeline(tmp_path / "design.py", tmp_path / "work")
+        assert seen["generate_headers"]["solve_cycle_counter"] is False
+        assert seen["build_gateware"]["solve_cycle_counter"] is False
+        run_pipeline(
+            tmp_path / "design.py", tmp_path / "work2", solve_cycle_counter=True
+        )
+        assert seen["generate_headers"]["solve_cycle_counter"] is True
+        assert seen["build_gateware"]["solve_cycle_counter"] is True
+
     def test_gateware_knobs_and_shims_reach_the_stage(self, stages, tmp_path):
         seen, _ = stages
         run_pipeline(

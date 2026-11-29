@@ -47,6 +47,7 @@ def run_pipeline(
     nextpnr_placer: str | None = None,
     timeline_path: Path | None = None,
     on_event: Callable[[tl.StageEvent], None] | None = None,
+    solve_cycle_counter: bool = False,
 ) -> BuildResult:
     """Run the full design → bitstream pipeline for a user design.
 
@@ -91,6 +92,9 @@ def run_pipeline(
         on_event: Optional hook called with each pipeline-level stage event
             as it is recorded (the tool-level events from the shims land only
             in the file; a caller that wants them live tails it).
+        solve_cycle_counter: Build the SoC with the FPSAT solve-cycle counter
+            (register map v1, words 10-11, answered by the SoC wrapper). Off
+            by default, so every word is forwarded to the design unchanged.
 
     Returns:
         A BuildResult with the path to the final bitstream and per-stage logs,
@@ -143,7 +147,12 @@ def run_pipeline(
 
     user_verilog = run_stage("export_design", export_design, design_path, work_dir, top)
     run_stage(
-        "generate_headers", generate_headers, user_verilog, work_dir, sys_clk_freq
+        "generate_headers",
+        generate_headers,
+        user_verilog,
+        work_dir,
+        sys_clk_freq,
+        solve_cycle_counter=solve_cycle_counter,
     )
     rom_bin = run_stage("compile_firmware", compile_firmware, work_dir, fpga_id)
     bitstream = run_stage(
@@ -159,6 +168,7 @@ def run_pipeline(
         nextpnr_placer=nextpnr_placer,
         tool_shim_dir=shim_dir,
         timeline_path=timeline_file,
+        solve_cycle_counter=solve_cycle_counter,
     )
 
     try:

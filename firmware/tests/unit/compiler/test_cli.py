@@ -85,6 +85,17 @@ def test_knobs_reach_the_pipeline(tmp_path, monkeypatch):
         5,
         "sa",
     )
+    assert kw["solve_cycle_counter"] is False
+
+
+def test_solve_cycle_counter_flag_reaches_the_pipeline(tmp_path, monkeypatch):
+    build, args = _args(tmp_path, "--solve-cycle-counter")
+    pipeline = MagicMock(
+        return_value=BuildResult(bitstream_path=_bit(build), logs={})
+    )
+    monkeypatch.setattr(cli, "run_pipeline", pipeline)
+    cli.main(args)
+    assert pipeline.call_args.kwargs["solve_cycle_counter"] is True
 
 
 def test_variants_are_packed_when_asked_and_named_relatively(tmp_path, monkeypatch):

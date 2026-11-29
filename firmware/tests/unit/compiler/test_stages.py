@@ -18,3 +18,11 @@ class TestClkEnv:
             "MRG_SYS_CLK_FREQ": "90000000",
             "MRG_TIMING_TARGET_MHZ": "87.3",
         }
+
+    def test_solve_cycle_counter_is_off_unless_asked(self):
+        assert _clk_env(None, None, False) is None
+        assert _clk_env(None, None, True) == {"MRG_SOLVE_CYCLE_COUNTER": "1"}
+        assert _clk_env(90_000_000, None, True) == {
+            "MRG_SYS_CLK_FREQ": "90000000",
+            "MRG_SOLVE_CYCLE_COUNTER": "1",
+        }
