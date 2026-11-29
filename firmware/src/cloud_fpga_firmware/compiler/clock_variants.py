@@ -32,9 +32,26 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# The control-plane clock on CLKOP. Fixed by the firmware (memmap.py's
-# CONTROL_CLK_FREQ) in every build; it's how the VCO is recovered below.
+# The control-plane clock CLKOP is asked for (memmap.py's CONTROL_CLK_FREQ).
+# Only a fallback for recovering the VCO: the PLL lands within LiteX's ~1%
+# tolerance of it, not on it (from the 12 MHz oscillator the usual VCO is
+# 648 MHz, so CLKOP is 648 / 13 = 49.846 MHz).
 CONTROL_CLK_HZ: int = 50_000_000
+
+# The PLL's reference: the board's 12 MHz FTDI oscillator (crg.py). With the
+# PLL's own dividers this gives the exact VCO, so the user clock reported
+# below is what the PLL really produces, not what the build asked for.
+REFERENCE_CLK_HZ: int = 12_000_000
+
+# FEEDBK_PATH (as nextpnr writes it) -> the output divider in the feedback
+# loop. LiteX feeds back through an internal output: VCO = ref / CLKI_DIV *
+# CLKFB_DIV * that divider.
+_FEEDBACK_DIVIDER = {
+    "INT_OP": "CLKOP_DIV",
+    "INT_OS": "CLKOS_DIV",
+    "INT_OS2": "CLKOS2_DIV",
+    "INT_OS3": "CLKOS3_DIV",
+}
 
 # Range of user clocks to emit. The ceiling matches the highest clock the
 # cloud service accepts for a build; the floor is higher than its 10 MHz only
@@ -86,6 +103,47 @@ def pll_dividers(config: str) -> tuple[int, int]:
     )
 
 
+def _div(config: str, name: str) -> int:
+    return int(_word(config, name).group(1), 2) + 1
+
+
+def pll_vco_hz(config: str) -> float:
+    """The PLL's VCO frequency, from its own dividers and the 12 MHz reference.
+
+    Falls back to ``CONTROL_CLK_HZ * CLKOP_DIV`` (the old assumption that the
+    control plane lands exactly on 50 MHz) only for a config without a
+    feedback path this module knows; that is up to ~1% off.
+    """
+    match = re.search(r"^enum: FEEDBK_PATH (\S+)$", config, re.MULTILINE)
+    feedback = _FEEDBACK_DIVIDER.get(match.group(1)) if match else None
+    if feedback is None:
+        return float(CONTROL_CLK_HZ * pll_dividers(config)[0])
+    return (
+        REFERENCE_CLK_HZ / _div(config, "CLKI_DIV")
+        * _div(config, "CLKFB_DIV")
+        * _div(config, feedback)
+    )
+
+
+def pll_user_clock_hz(config: str) -> float:
+    """The user-design clock this PLL config really produces (VCO / CLKOS_DIV).
+
+    This is the achieved design clock ``f_design`` -- what a cycle count must
+    be divided by -- as opposed to the clock the build requested, which the
+    PLL solver only gets within ~1% of.
+    """
+    return pll_vco_hz(config) / pll_dividers(config)[1]
+
+
+def design_clock_hz(gateware_dir: Path) -> float | None:
+    """Achieved user clock of a finished build, or None if it can't be read."""
+    try:
+        return pll_user_clock_hz((gateware_dir / _CONFIG).read_text())
+    except (OSError, ClockVariantError) as exc:
+        logger.warning("achieved design clock unavailable: %s", exc)
+        return None
+
+
 def patch_user_divider(config: str, divider: int) -> str:
     """Return ``config`` with the user clock's output divider set to ``divider``.
 
@@ -103,9 +161,13 @@ def patch_user_divider(config: str, divider: int) -> str:
 
 
 def variant_rates(
-    vco_hz: int, min_hz: int = MIN_VARIANT_HZ, max_hz: int = MAX_VARIANT_HZ
+    vco_hz: float, min_hz: int = MIN_VARIANT_HZ, max_hz: int = MAX_VARIANT_HZ
 ) -> list[tuple[int, int]]:
-    """All (divider, hz) with hz = VCO / divider inside [min_hz, max_hz]."""
+    """All (divider, hz) with hz = VCO / divider inside [min_hz, max_hz].
+
+    ``hz`` is rounded to the nearest Hz; with the exact VCO (``pll_vco_hz``)
+    it is the achieved user clock of that variant.
+    """
     rates = []
     for divider in range(1, _MAX_DIVIDER + 1):
         hz = round(vco_hz / divider)
@@ -164,8 +226,9 @@ def emit_clock_variants(
         run: ``subprocess.run`` stand-in, for tests.
 
     Returns:
-        The variants, slowest first. The built clock is included (its variant
-        is byte-identical to the build's own bitstream).
+        The variants, slowest first, each named by its achieved clock (the
+        exact VCO / n, rounded to the Hz). The built clock is included (its
+        variant is byte-identical to the build's own bitstream).
 
     Raises:
         ClockVariantError: The config or build script isn't the expected
@@ -178,8 +241,8 @@ def emit_clock_variants(
     except OSError as exc:
         raise ClockVariantError(f"cannot read {config_path}: {exc}") from exc
 
-    control_div, user_div = pll_dividers(config)
-    vco_hz = CONTROL_CLK_HZ * control_div
+    _, user_div = pll_dividers(config)
+    vco_hz = pll_vco_hz(config)
     current_hz = vco_hz / user_div
     if abs(current_hz - built_hz) > built_hz * _BUILT_CLOCK_TOLERANCE:
         raise ClockVariantError(
@@ -211,9 +274,9 @@ def emit_clock_variants(
         variants.append(ClockVariant(hz=hz, divider=divider, bitstream_path=bitstream))
     patched.unlink(missing_ok=True)
     logger.info(
-        "emitted %d clock variants (VCO %d MHz, built at %.3f MHz)",
+        "emitted %d clock variants (VCO %.3f MHz, built at %.3f MHz)",
         len(variants),
-        vco_hz // 1_000_000,
+        vco_hz / 1e6,
         current_hz / 1e6,
     )
     return variants

@@ -69,6 +69,16 @@ class TestSuccess:
         result = run_pipeline(tmp_path / "design.py", tmp_path / "work")
         assert result.logs["build_gateware"] == ""
 
+    def test_result_reports_the_counter_and_the_achieved_clock(
+        self, stages, tmp_path
+    ):
+        result = run_pipeline(
+            tmp_path / "design.py", tmp_path / "work", solve_cycle_counter=True
+        )
+        assert result.solve_cycle_counter is True
+        # The stub build wrote no PLL config, so the clock is unknown.
+        assert result.design_clock_hz is None
+
     def test_solve_cycle_counter_reaches_both_soc_stages(self, stages, tmp_path):
         seen, _ = stages
         run_pipeline(tmp_path / "design.py", tmp_path / "work")

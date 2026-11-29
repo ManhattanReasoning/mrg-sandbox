@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import timeline as tl
+from .clock_variants import design_clock_hz
 from .errors import BuildError, BuildTimeoutError
 from .identity import detect_identity
 from .stages import (
@@ -32,6 +33,13 @@ class BuildResult:
     #: ``identity.FLASH_TIME`` (identity placeholder, patched at flash) or
     #: ``identity.BUILD_TIME`` (``FPGA_ID`` baked in by an older image).
     identity: str = "build-time"
+    #: The user-design clock the PLL really produces (Hz), read from the
+    #: build's PLL config; None if it couldn't be read. This, not the
+    #: requested clock, is ``f_design`` for a cycle count (FPSAT register map
+    #: v1, section 9).
+    design_clock_hz: float | None = None
+    #: Whether the SoC was built with the FPSAT solve-cycle counter.
+    solve_cycle_counter: bool = False
 
 
 def run_pipeline(
@@ -177,4 +185,10 @@ def run_pipeline(
         exc.timeline = _render()  # type: ignore[attr-defined]
         raise
     logs[TIMELINE_LOG_KEY] = _render()
-    return BuildResult(bitstream_path=bitstream, logs=logs, identity=identity)
+    return BuildResult(
+        bitstream_path=bitstream,
+        logs=logs,
+        identity=identity,
+        design_clock_hz=design_clock_hz(bitstream.parent),
+        solve_cycle_counter=solve_cycle_counter,
+    )

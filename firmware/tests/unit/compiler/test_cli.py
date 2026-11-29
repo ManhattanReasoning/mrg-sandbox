@@ -64,6 +64,27 @@ def test_success_names_outputs_relative_to_the_build_dir(tmp_path, monkeypatch):
     assert doc["bitstream"] == "gateware/cloud_fpga_soc.bit"
     assert doc["identity"] == "flash-time"
     assert doc["clock_variants"] == {}
+    assert doc["design_clock_hz"] is None
+    assert doc["solve_cycle_counter"] is False
+
+
+def test_achieved_clock_and_counter_are_reported(tmp_path, monkeypatch):
+    build, args = _args(tmp_path, "--solve-cycle-counter")
+    monkeypatch.setattr(
+        cli,
+        "run_pipeline",
+        MagicMock(
+            return_value=BuildResult(
+                bitstream_path=_bit(build),
+                design_clock_hz=58_909_090.9,
+                solve_cycle_counter=True,
+            )
+        ),
+    )
+    cli.main(args)
+    doc = json.loads((build / "result.json").read_text())
+    assert doc["design_clock_hz"] == 58_909_090.9
+    assert doc["solve_cycle_counter"] is True
 
 
 def test_knobs_reach_the_pipeline(tmp_path, monkeypatch):

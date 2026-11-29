@@ -142,6 +142,11 @@ def build(
         "identity": result.identity,
         "clock_variants": variants,
         "clock_variants_note": note,
+        # Achieved (not requested) user clock of the build itself, in Hz; the
+        # variants' keys are their achieved clocks too. Added fields only, so
+        # RESULT_VERSION is unchanged: a runner that ignores them still works.
+        "design_clock_hz": result.design_clock_hz,
+        "solve_cycle_counter": result.solve_cycle_counter,
         "error": None,
     }
 
