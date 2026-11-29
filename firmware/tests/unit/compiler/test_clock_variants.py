@@ -4,9 +4,12 @@ import pytest
 
 from cloud_fpga_firmware.compiler.clock_variants import (
     ClockVariantError,
+    design_clock_hz,
     emit_clock_variants,
     patch_user_divider,
     pll_dividers,
+    pll_user_clock_hz,
+    pll_vco_hz,
     variant_rates,
 )
 
@@ -179,3 +182,65 @@ class TestEmitClockVariants:
     def test_a_missing_config_is_reported(self, tmp_path):
         with pytest.raises(ClockVariantError, match="cannot read"):
             emit_clock_variants(tmp_path, tmp_path / "out", built_hz=50_000_000)
+
+
+# A real PLL tile (nextpnr .config of a production SoC build): LiteX found
+# VCO = 12 MHz / 1 * 54 * 1 (feedback through CLKOS2, /1) = 648 MHz, so the
+# "50 MHz" control plane is 648 / 13 = 49.846 MHz and the user clock 648 / 11.
+_REAL_PLL = """\
+.tile_group MIB_R4C0:PLL0_UL MIB_R5C0:PLL1_UL
+word: CLKI_DIV 0000000
+word: CLKFB_DIV 0110101
+word: CLKOP_DIV 0001100
+word: CLKOP_CPHASE 0001100
+word: CLKOP_FPHASE 000
+word: CLKOS_DIV 0001010
+word: CLKOS_CPHASE 0001010
+word: CLKOS_FPHASE 000
+word: CLKOS2_DIV 0000000
+word: CLKOS2_CPHASE 0000000
+word: CLKOS3_DIV 0000111
+enum: MODE EHXPLLL
+enum: FEEDBK_PATH INT_OS2
+"""
+_REAL_CONFIG = f".device LFE5UM5G-85F\n\n{_REAL_PLL}"
+
+
+class TestAchievedClock:
+    def test_vco_comes_from_the_reference_and_the_feedback_loop(self):
+        assert pll_vco_hz(_REAL_CONFIG) == 648_000_000
+
+    def test_user_clock_is_what_the_pll_produces_not_what_was_asked(self):
+        assert pll_user_clock_hz(_REAL_CONFIG) == pytest.approx(648e6 / 11)
+
+    def test_other_feedback_outputs_use_their_own_divider(self):
+        cfg = _REAL_CONFIG.replace("FEEDBK_PATH INT_OS2", "FEEDBK_PATH INT_OS3")
+        assert pll_vco_hz(cfg) == 648_000_000 * 8  # CLKOS3_DIV is /8
+
+    def test_unknown_feedback_falls_back_to_the_control_clock(self):
+        # The fixture above has no FEEDBK_PATH: 50 MHz * CLKOP_DIV 12.
+        assert pll_vco_hz(_CONFIG) == 600_000_000
+        assert pll_user_clock_hz(_CONFIG) == 50_000_000
+
+    def test_design_clock_of_a_gateware_dir(self, tmp_path):
+        assert design_clock_hz(tmp_path) is None
+        (tmp_path / "cloud_fpga_soc.config").write_text(_REAL_CONFIG)
+        assert design_clock_hz(tmp_path) == pytest.approx(648e6 / 11)
+
+    def test_variants_are_named_by_their_achieved_clock(self, tmp_path):
+        gw = tmp_path / "gateware"
+        gw.mkdir()
+        (gw / "cloud_fpga_soc.config").write_text(_REAL_CONFIG)
+        (gw / "build_cloud_fpga_soc.sh").write_text(_SCRIPT)
+        variants = emit_clock_variants(
+            gw,
+            tmp_path / "out",
+            built_hz=59_000_000,  # what was asked; the PLL made 58.909 MHz
+            min_hz=50_000_000,
+            max_hz=60_000_000,
+            run=_FakeEcppack(),
+        )
+        assert [v.hz for v in variants] == [
+            round(648e6 / 12),  # 54 MHz
+            round(648e6 / 11),  # 58.909 MHz, the build's own clock
+        ]
