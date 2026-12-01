@@ -217,9 +217,10 @@ class CloudFPGASoC(SoCCore):
         """Wire user_design's GPIO ports to the free header pins.
 
         Only the pins the design asks for (the first gpio.width) get pads
-        and buffers; the rest stay unconstrained and unused. Each pad is a
-        bidirectional buffer: gpio_oe[n] enables the driver, the input side
-        is always live, so a design reads back what it drives. gpio_i passes
+        and buffers; the rest stay unconstrained and unused. With gpio_o /
+        gpio_oe each pad is a bidirectional buffer: gpio_oe[n] enables the
+        driver, the input side is always live, so a design reads back what
+        it drives. An input-only design gets plain input buffers. gpio_i passes
         a two-flop synchroniser in cd_user (the pads are asynchronous to
         every clock here).
         """
@@ -229,9 +230,14 @@ class CloudFPGASoC(SoCCore):
         raw_i = Signal(gpio.width)
         for n in range(gpio.width):
             pad = platform.request("user_gpio", n)
-            self.specials += Tristate(
-                pad, self.user.gpio_o[n], self.user.gpio_oe[n], raw_i[n]
-            )
+            if gpio.has_output:
+                self.specials += Tristate(
+                    pad, self.user.gpio_o[n], self.user.gpio_oe[n], raw_i[n]
+                )
+            else:
+                # Input-only design: a plain input buffer, so the bitstream
+                # has no output driver on the pin at all.
+                self.comb += raw_i[n].eq(pad)
         self.specials += MultiReg(raw_i, self.user.gpio_i, "user")
 
 
