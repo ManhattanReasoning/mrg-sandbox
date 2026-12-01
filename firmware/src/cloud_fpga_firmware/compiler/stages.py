@@ -299,6 +299,24 @@ def compile_firmware(build_dir: Path, fpga_id: int | None = None) -> Path:
     return fw_dir / "firmware_rom.bin"
 
 
+#: File name of nextpnr's ``--report`` JSON, next to the bitstream.
+NEXTPNR_REPORT_NAME = "nextpnr_report.json"
+
+
+def _report_path(build_dir: Path) -> Path:
+    return build_dir / "gateware" / NEXTPNR_REPORT_NAME
+
+
+def pnr_report_path(build_dir: Path) -> Path | None:
+    """nextpnr's report for the build in ``build_dir``, if it wrote one.
+
+    None when the build ran without the tool shims (nothing asked nextpnr for
+    a report) or nextpnr did not get that far.
+    """
+    path = _report_path(build_dir)
+    return path if path.is_file() else None
+
+
 def build_gateware(
     user_verilog: Path,
     rom_bin: Path,
@@ -341,6 +359,10 @@ def build_gateware(
         solve_cycle_counter: Put the FPSAT solve-cycle counter (register map
             v1 words 10-11) into the SoC wrapper; see _clk_env. Off by default.
 
+    With the tool shims on, nextpnr also writes its ``--report`` JSON to
+    ``build_dir/gateware/`` + ``NEXTPNR_REPORT_NAME`` (per-clock achieved
+    Fmax against each clock's constraint); see ``pnr_report_path``.
+
     Returns:
         Path to the final cloud_fpga_soc.bit.
 
@@ -353,6 +375,9 @@ def build_gateware(
         _clk_env(sys_clk_freq, timing_target_mhz, solve_cycle_counter) or {}
     )
     if tool_shim_dir is not None:
+        report = _report_path(build_dir)
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.unlink(missing_ok=True)  # never pass off a stale report as this build's
         extra_env.update(
             shim_env(
                 tool_shim_dir,
@@ -360,6 +385,7 @@ def build_gateware(
                 parent_stage="build_gateware",
                 nextpnr_seed=nextpnr_seed,
                 nextpnr_placer=nextpnr_placer,
+                nextpnr_report=report,
             )
         )
     elif nextpnr_seed is not None or nextpnr_placer is not None:

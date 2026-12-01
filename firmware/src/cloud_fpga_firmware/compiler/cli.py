@@ -147,6 +147,11 @@ def build(
         # RESULT_VERSION is unchanged: a runner that ignores them still works.
         "design_clock_hz": result.design_clock_hz,
         "solve_cycle_counter": result.solve_cycle_counter,
+        # nextpnr's --report JSON (achieved Fmax per clock), relative to the
+        # build dir like "bitstream"; None when the build made none.
+        "pnr_report": (
+            _relative(result.pnr_report, build_dir) if result.pnr_report else None
+        ),
         "error": None,
     }
 

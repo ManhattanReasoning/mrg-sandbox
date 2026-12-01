@@ -118,6 +118,25 @@ class TestNextpnrKnobsViaShims:
         assert env["MRG_TIMING_TARGET_MHZ"] == "87.3"
         assert env[toolshim.SHIM_DIR_ENV] == str(tmp_path / "shims")
 
+    def test_nextpnr_writes_its_report_next_to_the_bitstream(self, sandbox, tmp_path):
+        gateware = tmp_path / "work" / "gateware"
+        gateware.mkdir(parents=True)
+        stale = gateware / stages.NEXTPNR_REPORT_NAME
+        stale.write_text("{}")  # from an earlier run in the same dir
+        _gateware(tmp_path, tool_shim_dir=tmp_path / "shims")
+        env = sandbox[0][1]["extra_env"]
+        assert env[toolshim.REPORT_ENV] == str(stale)
+        # Removed before nextpnr ran, so no report means nextpnr made none.
+        assert stages.pnr_report_path(tmp_path / "work") is None
+
+    def test_the_report_is_found_once_nextpnr_wrote_it(self, tmp_path):
+        assert stages.pnr_report_path(tmp_path) is None
+        (tmp_path / "gateware").mkdir()
+        (tmp_path / "gateware" / stages.NEXTPNR_REPORT_NAME).write_text("{}")
+        assert stages.pnr_report_path(tmp_path) == (
+            tmp_path / "gateware" / stages.NEXTPNR_REPORT_NAME
+        )
+
     def test_without_shims_the_env_is_as_before(self, sandbox, tmp_path):
         # Backward compatibility: no knobs, no shim dir -> no extra env at all,
         # exactly what the stage passed before any of this existed.

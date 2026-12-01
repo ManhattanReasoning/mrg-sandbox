@@ -15,6 +15,7 @@ from .stages import (
     compile_firmware,
     export_design,
     generate_headers,
+    pnr_report_path,
 )
 from .toolshim import install_tool_shims, shims_disabled
 
@@ -38,6 +39,9 @@ class BuildResult:
     #: requested clock, is ``f_design`` for a cycle count (FPSAT register map
     #: v1, section 9).
     design_clock_hz: float | None = None
+    #: nextpnr's ``--report`` JSON for this build (per-clock achieved Fmax and
+    #: constraint); None when the tool shims were off.
+    pnr_report: Path | None = None
     #: Whether the SoC was built with the FPSAT solve-cycle counter.
     solve_cycle_counter: bool = False
 
@@ -190,5 +194,6 @@ def run_pipeline(
         logs=logs,
         identity=identity,
         design_clock_hz=design_clock_hz(bitstream.parent),
+        pnr_report=pnr_report_path(work_dir),
         solve_cycle_counter=solve_cycle_counter,
     )

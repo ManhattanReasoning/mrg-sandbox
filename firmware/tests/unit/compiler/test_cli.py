@@ -66,6 +66,22 @@ def test_success_names_outputs_relative_to_the_build_dir(tmp_path, monkeypatch):
     assert doc["clock_variants"] == {}
     assert doc["design_clock_hz"] is None
     assert doc["solve_cycle_counter"] is False
+    assert doc["pnr_report"] is None
+
+
+def test_pnr_report_is_named_relative_to_the_build_dir(tmp_path, monkeypatch):
+    build, args = _args(tmp_path)
+    bit = _bit(build)
+    report = bit.parent / "nextpnr_report.json"
+    report.write_text("{}")
+    monkeypatch.setattr(
+        cli,
+        "run_pipeline",
+        MagicMock(return_value=BuildResult(bitstream_path=bit, pnr_report=report)),
+    )
+    cli.main(args)
+    doc = json.loads((build / "result.json").read_text())
+    assert doc["pnr_report"] == "gateware/nextpnr_report.json"
 
 
 def test_achieved_clock_and_counter_are_reported(tmp_path, monkeypatch):
