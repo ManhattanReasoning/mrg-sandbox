@@ -37,6 +37,38 @@ nRST is not exposed on the LAN8720 header -- pulled high internally.
 Pin constraints live in `src/cloud_fpga_firmware/platform.py` (`_io`);
 there is no separate `.lpf` file.
 
+## User GPIO (PMOD header J31)
+
+A user design can drive and read the eight balls of the PMOD header J31
+through optional `gpio_i` / `gpio_o` / `gpio_oe` ports (contract and pin map:
+`src/cloud_fpga_firmware/gpio.py`). Source for the pins: Lattice
+FPGA-EB-02017-1.3 (ECP5 Evaluation Board User Guide), Table 5.13 and the
+bank 0 schematic page.
+
+| GPIO bit | J31 pin | Ball | | GPIO bit | J31 pin | Ball |
+|---|---|---|---|---|---|---|
+| 0 | 1 | C6 | | 4 | 7 | C8 |
+| 1 | 2 | C7 | | 5 | 8 | B8 |
+| 2 | 3 | E8 | | 6 | 9 | A7 |
+| 3 | 4 | D8 | | 7 | 10 | A8 |
+
+J31 pins 5/11 are GND and 6/12 VCCIO0. These balls are routed to J31 only.
+Bank 0 runs at 3.3 V (jumper JP10, the default; the 12 MHz clock on A10 is
+in the same bank), so the pads are LVCMOS33. **J31 is not fitted on a stock
+board** (BOM item 54, DNL): to attach a peripheral, solder a 2x6 header.
+
+Other headers were left out of the map on purpose:
+
+- J40 (Versa, fitted) carries the LAN8720 wiring above. Its other balls are
+  free on paper (A15 F1 H2 J3 K3 M4 N4 P5 N3 M3 K5 L3 N2 M1 L2 L1 N1 C14 P1
+  E14 D14), but whatever else is wired to J40 in the lab is unknown.
+- The Raspberry Pi socket JP8 shares four pins with the JTAG header J1
+  through resistors R38-R41 (DNI by default).
+- J39 (Versa) and J30 (microphone header) are fitted; same caveat as J40.
+
+Any of them can join `GPIO_PINS` once the lab wiring is confirmed free on
+every board.
+
 ## Network addresses
 
 | Device | IP | MAC |

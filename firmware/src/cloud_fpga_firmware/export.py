@@ -16,6 +16,10 @@ also validates width and direction and that no other ports exist, since
 soc.py's Migen Instance() wires up exactly these ports by name and would
 otherwise leave any extra port dangling.
 
+The one exception is user GPIO: a design may also expose gpio_i, gpio_o and
+gpio_oe to reach the board's free header pins (see gpio.py). They are
+optional in both languages and checked against gpio.GPIO_PORTS.
+
 CLI:
     python -m cloud_fpga_firmware.export --design path/to/design.py --out OUT_DIR
     python -m cloud_fpga_firmware.export --design path/to/design.v --out OUT_DIR \\
@@ -30,6 +34,15 @@ import re
 import subprocess
 import sys
 import tempfile
+
+from .gpio import (
+    GPIO_PORTS,
+    GpioContractError,
+    contract_str,
+    gpio_spec,
+    module_interface,
+    split_ports,
+)
 
 # The Wishbone B4 slave contract every user design exposes; soc.py binds
 # these by name. clk/rst are omitted -- Amaranth adds them automatically for
@@ -127,7 +140,7 @@ def _verilog_wb_contract_str():
     return ", ".join(
         f"{name}[{width}] ({direction})"
         for name, (width, direction) in VERILOG_WB_PORTS.items()
-    )
+    ) + f"; plus {contract_str()}"
 
 
 def _read_verilog(design_path, sources=(), include_dirs=()):
@@ -181,8 +194,38 @@ def _module_ports(design_path, sources=(), include_dirs=()):
 
 
 def _matches_verilog_wb_contract(ports):
-    """True if a module's port dict is exactly the fixed Wishbone contract."""
-    return ports == VERILOG_WB_PORTS
+    """True if a module's ports are the Wishbone contract plus, optionally,
+    GPIO-named ports. Whether those GPIO ports are well formed is checked
+    separately (_check_gpio), so a malformed one gets its own error."""
+    gpio = split_ports(ports)
+    rest = {name: shape for name, shape in ports.items() if name not in gpio}
+    return rest == VERILOG_WB_PORTS and set(gpio) <= set(GPIO_PORTS)
+
+
+def _check_gpio(ports, attrs=None, where=""):
+    """Raise SystemExit with the contract if a top's GPIO ports are malformed."""
+    try:
+        gpio_spec(split_ports(ports), attrs)
+    except GpioContractError as exc:
+        raise SystemExit(f"Bad GPIO ports{where}: {exc}. Expected {contract_str()}.")
+
+
+_GPIO_NAME = re.compile(r"\bgpio_(?:i|o|oe)\b")
+
+
+def _check_exported_gpio(v_path):
+    """Check the GPIO ports of the exported user_design, attributes included.
+
+    The final word on directions: an Amaranth signal the design never drives
+    is exported as an input, so a gpio_oe left undriven is caught here.
+    Skipped (no second yosys pass over a large netlist) when no GPIO port
+    name appears in the file at all.
+    """
+    with open(v_path) as f:
+        if not _GPIO_NAME.search(f.read()):
+            return
+    ports, attrs = module_interface(v_path)
+    _check_gpio(ports, attrs)
 
 
 def resolve_verilog_top(design_path, top=None, sources=(), include_dirs=()):
@@ -226,12 +269,14 @@ def resolve_verilog_top(design_path, top=None, sources=(), include_dirs=()):
                 f"Module {top!r} in {design_path} does not expose the "
                 f"required Wishbone slave contract: {_verilog_wb_contract_str()}."
             )
+        _check_gpio(modules[top], where=f" on {top!r}")
         return top
 
     candidates = [
         name for name, ports in modules.items() if _matches_verilog_wb_contract(ports)
     ]
     if len(candidates) == 1:
+        _check_gpio(modules[candidates[0]], where=f" on {candidates[0]!r}")
         return candidates[0]
 
     found = ", ".join(candidates) or "none"
@@ -273,6 +318,7 @@ def export_verilog_design(design_path, out_dir, top=None, sources=(), include_di
         f.write(f'write_verilog "{v_path}"\n')
 
     subprocess.run(["yosys", "-q", "-s", ys_path], check=True)
+    _check_exported_gpio(v_path)
     print(f"[export] {v_path}")
     return v_path
 
@@ -285,8 +331,16 @@ def _is_wishbone_design(obj):
 
 
 def design_ports(dut):
-    """The fixed Wishbone port list passed to Verilog generation."""
-    return [getattr(dut, name) for name in WB_PORTS]
+    """The port list passed to Verilog generation: the fixed Wishbone ports,
+    then whichever optional GPIO ports (gpio.GPIO_PORTS) the design has."""
+    from amaranth.hdl import Signal
+
+    gpio = [
+        getattr(dut, name)
+        for name in GPIO_PORTS
+        if isinstance(getattr(dut, name, None), Signal)
+    ]
+    return [getattr(dut, name) for name in WB_PORTS] + gpio
 
 
 def resolve_top(mod):
@@ -378,6 +432,7 @@ def export_user_design(design_path, out_dir, project_root=None):
         f.write(f'write_verilog "{v_path}"\n')
 
     subprocess.run(["yosys", "-q", "-s", ys_path], check=True)
+    _check_exported_gpio(v_path)
     print(f"[export] {v_path}")
     return v_path
 

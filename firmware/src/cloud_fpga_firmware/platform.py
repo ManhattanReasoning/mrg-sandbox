@@ -20,8 +20,10 @@ constraints file -- this _io list is the constraints source.
   nRST not wired; pulled high on breakout board.
 """
 
-from litex.build.generic_platform import IOStandard, Pins, Subsignal
+from litex.build.generic_platform import IOStandard, Misc, Pins, Subsignal
 from litex.build.lattice import LatticePlatform
+
+from .gpio import GPIO_PINS
 
 _io = [
     # 12 MHz from FTDI U1. JP2 must be installed; JP1 must be removed.
@@ -63,3 +65,22 @@ class ECP5EvalPlatform(LatticePlatform):
             _io,
             toolchain="trellis",
         )
+
+
+def gpio_io(spec):
+    """Platform resources ("user_gpio", n) for the first spec.width user GPIO
+    pins (gpio.GPIO_PINS), each with the pull resistor the design chose.
+
+    Added with platform.add_extension() per build, because the pull mode is
+    the user design's choice; the balls and I/O standards are fixed here.
+    """
+    return [
+        (
+            "user_gpio",
+            n,
+            Pins(pin.ball),
+            IOStandard(pin.iostandard),
+            Misc(f"PULLMODE={pull}"),
+        )
+        for n, (pin, pull) in enumerate(zip(GPIO_PINS, spec.pull))
+    ]
