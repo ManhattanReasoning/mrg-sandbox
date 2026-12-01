@@ -36,7 +36,43 @@ SOC_BALLS = {
 }  # fmt: skip
 
 
+# Never user outputs (Lattice FPGA-EB-02017-1.3): DIP switch SW5, push
+# buttons (GSRN, PROGRAMN, BUTTON_1), config-mode switch SW1, the eight user
+# LEDs and three status LEDs, clock inputs, the J40 balls (Ethernet PHY and
+# the rest of that header).
+DO_NOT_DRIVE = {
+    "J1", "H1", "K1", "E15", "D16", "B16", "C16", "A16",
+    "G2", "W3", "P4",
+    "U4", "T4", "R4",
+    "A13", "A12", "B19", "A18", "B18", "C17", "A17", "B17", "P3", "V3", "Y3",
+    "A10", "B11", "C11", "Y19", "W20",
+    "K2", "A15", "F1", "H2", "G1", "J4", "J5", "J3", "K3", "L4", "L5", "M4",
+    "N5", "N4", "P5", "N3", "M3", "K5", "M5", "L3", "N2", "M1", "L2", "L1",
+    "N1", "C14", "P1", "E14", "D14", "K4",
+}  # fmt: skip
+
+# J39 balls by bank (Trellis iodb for LFE5UM5G-85F, CABGA381).
+BANK0 = {"A9", "B10", "E7", "A11"}
+BANK1 = {
+    "D15", "B15", "C15", "B13", "B20", "D11", "E11", "B12", "C12", "D12",
+    "E12", "C13", "D13", "E13", "A14", "A19",
+}  # fmt: skip
+
+
 class TestPinMap:
+    def test_twenty_j39_pins(self):
+        assert len(GPIO_PINS) == 20
+        assert all(p.header.startswith("J39 pin ") for p in GPIO_PINS)
+        assert {p.ball for p in GPIO_PINS} == BANK0 | BANK1
+
+    def test_iostandard_follows_bank(self):
+        for p in GPIO_PINS:
+            want = "LVCMOS33" if p.ball in BANK0 else "LVCMOS25"
+            assert p.iostandard == want, p
+
+    def test_no_do_not_drive_ball(self):
+        assert not {p.ball for p in GPIO_PINS} & DO_NOT_DRIVE
+
     def test_balls_unique(self):
         balls = [p.ball for p in GPIO_PINS]
         assert len(set(balls)) == len(balls)

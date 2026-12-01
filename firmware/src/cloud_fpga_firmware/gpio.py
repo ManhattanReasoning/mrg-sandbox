@@ -5,7 +5,7 @@ here; soc.py turns a GpioSpec into pads and tristate buffers.
 
 A user design opts in by adding any of three optional top-level ports next
 to the Wishbone contract (see export.py), all the same width W, 1 <= W <=
-len(GPIO_PINS); port bit n is GPIO_PINS[n]:
+len(GPIO_PINS) (20, header J39); port bit n is GPIO_PINS[n]:
 
     input  [W-1:0] gpio_i     pad level, synchronised into cd_user (2 FFs)
     output [W-1:0] gpio_o     level to drive while gpio_oe is high
@@ -17,7 +17,8 @@ attribute on any of the GPIO ports: one of UP, DOWN, NONE for every pin, or
 W space-separated values, bit 0 first. Without it every pin gets DOWN, the
 ECP5 power-on default, so an undriven input reads 0.
 
-The I/O standard is fixed by the board (the bank's VCCIO), not by the design.
+The I/O standard is fixed by the board (the bank's VCCIO), not by the design:
+LVCMOS25 on bank 1 pins, LVCMOS33 on bank 0 pins.
 """
 
 from __future__ import annotations
@@ -38,23 +39,37 @@ class GpioPin:
     iostandard: str
 
 
-# Port bit n is GPIO_PINS[n]: the PMOD header J31 of the ECP5 evaluation
-# board, in Digilent Pmod order (bits 0-3 = header pins 1-4, bits 4-7 = pins
-# 7-10; pins 5/11 are GND, 6/12 VCCIO0). Source: Lattice FPGA-EB-02017-1.3,
-# Table 5.13 and the bank 0 schematic page. These balls go to J31 and nowhere
-# else; bank 0's VCCIO0 is 3.3 V (jumper JP10, the board default, and the
-# 12 MHz clock on A10 in the same bank is LVCMOS33). J31 itself is not
-# populated on a stock board (BOM item 54, DNL): a peripheral needs a 2x6
-# header soldered on, or wires to the pads.
+# Port bit n is GPIO_PINS[n]: the 20 signal pins of the fitted 2x20 Versa
+# header J39 of the ECP5 evaluation board, in J39 pin order. Source: Lattice
+# FPGA-EB-02017-1.3, Table 5.1 and the schematic (J39 pin 29 is E7 there;
+# the table leaves its ball blank). Banks from the Trellis database:
+#   bank 1, VCCIO1 = 2.5 V (resistor-set default): bits 0-14 and 19
+#   bank 0, VCCIO0 = 3.3 V (jumper JP10 default): bits 15-18 (A9 B10 E7 A11)
+# The I/O standard follows the bank, so it is per pin and not configurable.
+# These balls go to J39 only (A9, B10, A11 also reach the I2C/I3C option
+# resistors R52-R54, not fitted). J39's other pins: 3/23 2.5 V, 21 5 V,
+# 25/27 3.3 V, 35/37/39 3.3 V, 2 NC, the rest GND.
 GPIO_PINS = (
-    GpioPin("C6", "J31 pin 1", "LVCMOS33"),
-    GpioPin("C7", "J31 pin 2", "LVCMOS33"),
-    GpioPin("E8", "J31 pin 3", "LVCMOS33"),
-    GpioPin("D8", "J31 pin 4", "LVCMOS33"),
-    GpioPin("C8", "J31 pin 7", "LVCMOS33"),
-    GpioPin("B8", "J31 pin 8", "LVCMOS33"),
-    GpioPin("A7", "J31 pin 9", "LVCMOS33"),
-    GpioPin("A8", "J31 pin 10", "LVCMOS33"),
+    GpioPin("D15", "J39 pin 4", "LVCMOS25"),
+    GpioPin("B15", "J39 pin 5", "LVCMOS25"),
+    GpioPin("C15", "J39 pin 6", "LVCMOS25"),
+    GpioPin("B13", "J39 pin 7", "LVCMOS25"),
+    GpioPin("B20", "J39 pin 8", "LVCMOS25"),
+    GpioPin("D11", "J39 pin 9", "LVCMOS25"),
+    GpioPin("E11", "J39 pin 10", "LVCMOS25"),
+    GpioPin("B12", "J39 pin 11", "LVCMOS25"),
+    GpioPin("C12", "J39 pin 12", "LVCMOS25"),
+    GpioPin("D12", "J39 pin 13", "LVCMOS25"),
+    GpioPin("E12", "J39 pin 14", "LVCMOS25"),
+    GpioPin("C13", "J39 pin 15", "LVCMOS25"),
+    GpioPin("D13", "J39 pin 16", "LVCMOS25"),
+    GpioPin("E13", "J39 pin 17", "LVCMOS25"),
+    GpioPin("A14", "J39 pin 18", "LVCMOS25"),
+    GpioPin("A9", "J39 pin 19", "LVCMOS33"),
+    GpioPin("B10", "J39 pin 20", "LVCMOS33"),
+    GpioPin("E7", "J39 pin 29", "LVCMOS33"),
+    GpioPin("A11", "J39 pin 31", "LVCMOS33"),
+    GpioPin("A19", "J39 pin 33", "LVCMOS25"),
 )
 
 GPIO_PORTS = {"gpio_i": "input", "gpio_o": "output", "gpio_oe": "output"}
