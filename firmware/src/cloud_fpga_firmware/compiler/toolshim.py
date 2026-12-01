@@ -54,6 +54,11 @@ SHIM_DIR_ENV = "MRG_TOOL_SHIM_DIR"
 PARENT_STAGE_ENV = "MRG_STAGE"
 SEED_ENV = "MRG_NEXTPNR_SEED"
 PLACER_ENV = "MRG_NEXTPNR_PLACER"
+#: Env var naming the file nextpnr writes its ``--report`` JSON to (per-clock
+#: achieved Fmax, critical paths, utilization). LiteX's trellis flow asks for
+#: no report, so without this the timing result exists only in the gateware
+#: stage's console output, which a successful build does not keep.
+REPORT_ENV = "MRG_NEXTPNR_REPORT"
 DISABLE_ENV = "MRG_DISABLE_TOOL_SHIMS"
 
 #: nextpnr's placer algorithms. ``static`` exists in current nextpnr too but is
@@ -93,12 +98,14 @@ def shim_env(
     nextpnr_seed: int | None = None,
     nextpnr_placer: str | None = None,
     base_path: str | None = None,
+    nextpnr_report: Path | None = None,
 ) -> dict[str, str]:
     """The env overrides that activate the shims for one stage's subprocess.
 
     Prepends ``shim_dir`` to PATH (``base_path`` defaults to the current
     process's) and carries the timeline file, the parent stage name, and the
-    nextpnr overrides through to the shim processes.
+    nextpnr overrides (including where to write its ``--report``) through to
+    the shim processes.
     """
     search = os.environ.get("PATH", "") if base_path is None else base_path
     env = {
@@ -114,6 +121,8 @@ def shim_env(
         env[SEED_ENV] = str(nextpnr_seed)
     if nextpnr_placer is not None:
         env[PLACER_ENV] = nextpnr_placer
+    if nextpnr_report is not None:
+        env[REPORT_ENV] = str(nextpnr_report)
     return env
 
 
@@ -159,7 +168,10 @@ def _strip_option(args: list[str], option: str) -> list[str]:
 
 
 def apply_nextpnr_overrides(
-    args: list[str], seed: int | None = None, placer: str | None = None
+    args: list[str],
+    seed: int | None = None,
+    placer: str | None = None,
+    report: str | None = None,
 ) -> list[str]:
     """Return nextpnr's argument list with the per-job knobs applied.
 
@@ -176,6 +188,9 @@ def apply_nextpnr_overrides(
     if placer is not None:
         out = _strip_option(out, "--placer")
         out += ["--placer", placer]
+    if report is not None:
+        out = _strip_option(out, "--report")
+        out += ["--report", report]
     return out
 
 
@@ -208,7 +223,8 @@ def main(argv: list[str] | None = None) -> int:
     if tool.startswith("nextpnr"):
         seed = _env_int(SEED_ENV)
         placer = os.environ.get(PLACER_ENV, "").strip() or None
-        args = apply_nextpnr_overrides(args, seed=seed, placer=placer)
+        report = os.environ.get(REPORT_ENV, "").strip() or None
+        args = apply_nextpnr_overrides(args, seed=seed, placer=placer, report=report)
         knobs = []
         if seed is not None:
             knobs.append(f"seed={seed}")

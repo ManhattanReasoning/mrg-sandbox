@@ -74,6 +74,17 @@ class TestApplyNextpnrOverrides:
         out = apply_nextpnr_overrides(["--seed", "1"], seed=0)
         assert out == ["--seed", "0"]
 
+    def test_report_is_requested_once(self):
+        out = apply_nextpnr_overrides(
+            ["--json", "x", "--report", "old.json"], report="/b/gateware/r.json"
+        )
+        assert out.count("--report") == 1
+        assert out[out.index("--report") + 1] == "/b/gateware/r.json"
+        assert "old.json" not in out
+
+    def test_no_report_leaves_the_args_alone(self):
+        assert apply_nextpnr_overrides(_LITEX_ARGS, report=None) == _LITEX_ARGS
+
 
 class TestResolveRealTool:
     def test_skips_the_shim_directory(self, tmp_path):
@@ -144,11 +155,21 @@ class TestShimEnv:
         assert env[toolshim.SEED_ENV] == "5"
         assert env[toolshim.PLACER_ENV] == "sa"
 
+    def test_carries_the_report_path(self, tmp_path):
+        env = shim_env(
+            tmp_path / "shims",
+            None,
+            parent_stage="build_gateware",
+            nextpnr_report=tmp_path / "r.json",
+        )
+        assert env[toolshim.REPORT_ENV] == str(tmp_path / "r.json")
+
     def test_omitted_knobs_are_absent_not_empty(self, tmp_path):
         env = shim_env(tmp_path / "shims", None, parent_stage="build_gateware")
         assert toolshim.SEED_ENV not in env
         assert toolshim.PLACER_ENV not in env
         assert tl.TIMELINE_PATH_ENV not in env
+        assert toolshim.REPORT_ENV not in env
 
 
 @pytest.fixture
@@ -205,6 +226,19 @@ class TestShimEndToEnd:
         assert argv[argv.index("--seed") + 1] == "9"
         # The tool's own output passes straight through to the captured build log.
         assert "Info: fake nextpnr ran" in result.stdout
+
+    def test_asks_nextpnr_for_its_report(self, tmp_path, fake_toolchain):
+        real_dir, record = fake_toolchain
+        shim_dir = install_tool_shims(tmp_path / "shims")
+        report = tmp_path / "gateware" / "nextpnr_report.json"
+
+        result = _run_shim(
+            shim_dir, real_dir, _LITEX_ARGS, **{toolshim.REPORT_ENV: str(report)}
+        )
+
+        assert result.returncode == 0, result.stderr
+        argv = record.read_text().split("\n")
+        assert argv[argv.index("--report") + 1] == str(report)
 
     def test_records_start_and_finish_on_the_timeline(self, tmp_path, fake_toolchain):
         real_dir, _ = fake_toolchain
