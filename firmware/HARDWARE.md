@@ -61,7 +61,8 @@ Other headers were left out of the map on purpose:
 
 - J40 (Versa, fitted) carries the LAN8720 wiring above. Its other balls are
   free on paper (A15 F1 H2 J3 K3 M4 N4 P5 N3 M3 K5 L3 N2 M1 L2 L1 N1 C14 P1
-  E14 D14), but whatever else is wired to J40 in the lab is unknown.
+  E14 D14), but whatever else is wired to J40 in the lab is unknown. All
+  are bank 6 (3.3 V) except A15, C14, E14, D14: bank 1, 2.5 V by default.
 - The Raspberry Pi socket JP8 shares four pins with the JTAG header J1
   through resistors R38-R41 (DNI by default).
 - J39 (Versa) and J30 (microphone header) are fitted; same caveat as J40.
