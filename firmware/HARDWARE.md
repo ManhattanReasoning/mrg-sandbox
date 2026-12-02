@@ -37,6 +37,53 @@ nRST is not exposed on the LAN8720 header -- pulled high internally.
 Pin constraints live in `src/cloud_fpga_firmware/platform.py` (`_io`);
 there is no separate `.lpf` file.
 
+## User GPIO (Versa header J39)
+
+A user design can drive and read the 20 signal pins of the fitted 2x20
+header J39 through optional `gpio_i` / `gpio_o` / `gpio_oe` ports (contract
+and pin map: `src/cloud_fpga_firmware/gpio.py`). Source: Lattice
+FPGA-EB-02017-1.3, Table 5.1 and the schematic; banks from the Trellis
+database. J39 pin 29 is E7 per the schematic (the table leaves it blank).
+
+| GPIO bit | J39 pin | Ball | Bank | Signal level |
+|---|---|---|---|---|
+| 0 | 4 | D15 | 1 | 2.5 V |
+| 1 | 5 | B15 | 1 | 2.5 V |
+| 2 | 6 | C15 | 1 | 2.5 V |
+| 3 | 7 | B13 | 1 | 2.5 V |
+| 4 | 8 | B20 | 1 | 2.5 V |
+| 5 | 9 | D11 | 1 | 2.5 V |
+| 6 | 10 | E11 | 1 | 2.5 V |
+| 7 | 11 | B12 | 1 | 2.5 V |
+| 8 | 12 | C12 | 1 | 2.5 V |
+| 9 | 13 | D12 | 1 | 2.5 V |
+| 10 | 14 | E12 | 1 | 2.5 V |
+| 11 | 15 | C13 | 1 | 2.5 V |
+| 12 | 16 | D13 | 1 | 2.5 V |
+| 13 | 17 | E13 | 1 | 2.5 V |
+| 14 | 18 | A14 | 1 | 2.5 V |
+| 15 | 19 | A9 | 0 | 3.3 V |
+| 16 | 20 | B10 | 0 | 3.3 V |
+| 17 | 29 | E7 | 0 | 3.3 V |
+| 18 | 31 | A11 | 0 | 3.3 V |
+| 19 | 33 | A19 | 1 | 2.5 V |
+
+J39 power pins: 3/23 2.5 V, 21 5 V, 25/27 and 35/37/39 3.3 V; 2 NC; the
+rest GND. Bank 1 (VCCIO1) is 2.5 V by default (resistors), bank 0 (VCCIO0)
+3.3 V (jumper JP10). Bank 1 pins are LVCMOS25: they output 2.5 V. A 3.3 V
+peripheral's open-drain lines pulled up to 3.3 V (I2C) are within the
+ECP5's LVCMOS25 input rating (VIH max 3.6 V), but a 2.5 V high may be too
+low for a 3.3 V input: use the bank 0 pins for 3.3 V push-pull signals.
+
+Lab wiring (2026-12-01): board 4 has a GY-521 (MPU-6050) on J39, SCL on
+pin 17 (E13), SDA on pin 16 (D13), address 0x68. On boards 1, 2, 3 and 5
+all 20 J39 pins float (each follows the FPGA's internal pull-up and
+pull-down).
+
+Not exposed: J40 (the LAN8720 wiring above plus the rest of that header),
+the Raspberry Pi socket JP8 (shares four pins with JTAG through R38-R41),
+the PMOD header J31 (not fitted, BOM item 54).
+
 ## Network addresses
 
 | Device | IP | MAC |

@@ -11,6 +11,9 @@ Wishbone B4 slave contract:
     output [31:0] wb_dat_r
     output        wb_ack        (registered, 1 cycle after cyc & stb)
 
+and, optionally, the user GPIO ports gpio_i / gpio_o / gpio_oe that reach
+the board's free header pins (gpio.py has the contract and the pin map).
+
 It is mapped at USER_BASE (0x90000000, 2 KB) and reached at runtime
 through the generic Wishbone-bridge firmware (firmware/sw/) speaking the
 wire protocol in orchestrator/.../workers/protocol.py.
@@ -37,8 +40,11 @@ from litex.soc.integration.soc import SoCRegion
 from litex.soc.integration.soc_core import SoCCore
 from litex.soc.interconnect import wishbone
 from migen import ClockSignal, Instance, Module, ResetSignal, Signal
+from migen.fhdl.specials import Tristate
+from migen.genlib.cdc import MultiReg
 
 from .crg import CRG
+from .gpio import NO_GPIO, read_gpio_spec
 from .identity import load_placeholder
 from .memmap import (
     CONTROL_CLK_FREQ,
@@ -50,7 +56,7 @@ from .memmap import (
     USER_BASE,
     USER_SIZE,
 )
-from .platform import ECP5EvalPlatform
+from .platform import ECP5EvalPlatform, gpio_io
 from .solve_counter import SolveCycleCounter
 from .wb_cdc import WishboneCDC
 
@@ -71,9 +77,13 @@ class UserDesignWrapper(Module):
     CDC's cd_user side and user_design and answers words 10-11 itself (FPSAT
     register map v1, section 9). Off, the CDC drives user_design directly,
     exactly as before.
+
+    ``gpio`` (a gpio.GpioSpec) says which GPIO ports user_design has; their
+    cd_user-side signals are ``gpio_o``/``gpio_oe`` (from the design) and
+    ``gpio_i`` (to it), wired to the pads by the SoC.
     """
 
-    def __init__(self, solve_cycle_counter=None):
+    def __init__(self, solve_cycle_counter=None, gpio=NO_GPIO):
         if solve_cycle_counter is None:
             solve_cycle_counter = SOLVE_CYCLE_COUNTER
         self.bus = wishbone.Interface(data_width=32, adr_width=9)
@@ -88,6 +98,17 @@ class UserDesignWrapper(Module):
         # same object when the counter is off).
         self.user_bus, self.entry_bus = user_bus, entry_bus
 
+        self.gpio = gpio
+        gpio_ports = {}
+        if gpio.width:
+            self.gpio_o = Signal(gpio.width)
+            self.gpio_oe = Signal(gpio.width)
+            self.gpio_i = Signal(gpio.width)
+            if gpio.has_output:
+                gpio_ports.update(o_gpio_o=self.gpio_o, o_gpio_oe=self.gpio_oe)
+            if gpio.has_input:
+                gpio_ports.update(i_gpio_i=self.gpio_i)
+
         self.specials += Instance(
             "user_design",
             i_clk=ClockSignal("user"),
@@ -100,11 +121,12 @@ class UserDesignWrapper(Module):
             i_wb_sel=entry_bus.sel,
             o_wb_dat_r=entry_bus.dat_r,
             o_wb_ack=entry_bus.ack,
+            **gpio_ports,
         )
 
 
 class CloudFPGASoC(SoCCore):
-    def __init__(self, platform, rom_init=None, solve_cycle_counter=None):
+    def __init__(self, platform, rom_init=None, solve_cycle_counter=None, gpio=NO_GPIO):
         SoCCore.__init__(
             self,
             platform,
@@ -152,12 +174,13 @@ class CloudFPGASoC(SoCCore):
 
         # User design region. The name "user" generates USER_BASE in
         # generated/mem.h, which the Wishbone-bridge firmware uses.
-        self.submodules.user = UserDesignWrapper(solve_cycle_counter)
+        self.submodules.user = UserDesignWrapper(solve_cycle_counter, gpio)
         self.bus.add_slave(
             "user",
             self.user.bus,
             SoCRegion(origin=USER_BASE, size=USER_SIZE, cached=False),
         )
+        self._add_user_gpio(platform, gpio)
 
         # Network identity ROM (read-only, one DP16KD). Built with the fixed
         # random placeholder; the lab host swaps in the board's identity at
@@ -190,6 +213,33 @@ class CloudFPGASoC(SoCCore):
             dled = platform.request("user_led", i + 1)
             self.comb += dled.eq(~debug_sigs[i])
 
+    def _add_user_gpio(self, platform, gpio):
+        """Wire user_design's GPIO ports to the free header pins.
+
+        Only the pins the design asks for (the first gpio.width) get pads
+        and buffers; the rest stay unconstrained and unused. With gpio_o /
+        gpio_oe each pad is a bidirectional buffer: gpio_oe[n] enables the
+        driver, the input side is always live, so a design reads back what
+        it drives. An input-only design gets plain input buffers. gpio_i passes
+        a two-flop synchroniser in cd_user (the pads are asynchronous to
+        every clock here).
+        """
+        if not gpio.width:
+            return
+        platform.add_extension(gpio_io(gpio))
+        raw_i = Signal(gpio.width)
+        for n in range(gpio.width):
+            pad = platform.request("user_gpio", n)
+            if gpio.has_output:
+                self.specials += Tristate(
+                    pad, self.user.gpio_o[n], self.user.gpio_oe[n], raw_i[n]
+                )
+            else:
+                # Input-only design: a plain input buffer, so the bitstream
+                # has no output driver on the pin at all.
+                self.comb += raw_i[n].eq(pad)
+        self.specials += MultiReg(raw_i, self.user.gpio_i, "user")
+
 
 def build_soc(
     user_design_v,
@@ -216,7 +266,7 @@ def build_soc(
 
     platform = ECP5EvalPlatform()
     platform.add_source(user_design_v)
-    soc = CloudFPGASoC(platform, rom_init=rom_init)
+    soc = CloudFPGASoC(platform, rom_init=rom_init, gpio=read_gpio_spec(user_design_v))
     # LiteX's trellis flow emits no clock constraint (no LPF FREQUENCY, no
     # --freq), so nextpnr would optimize against its built-in 12 MHz default.
     # With the split domains a single global --freq would be wrong in both

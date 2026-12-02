@@ -97,12 +97,14 @@ def export_soc(
 
     from litex.soc.integration.builder import Builder
 
+    from cloud_fpga_firmware.gpio import read_gpio_spec
     from cloud_fpga_firmware.platform import ECP5EvalPlatform
     from cloud_fpga_firmware.soc import CloudFPGASoC
 
     platform = ECP5EvalPlatform()
     platform.add_source(str(verilog))
-    soc = CloudFPGASoC(platform, rom_init=None)
+    # The design's GPIO ports get their pads, as in the silicon build.
+    soc = CloudFPGASoC(platform, rom_init=None, gpio=read_gpio_spec(verilog))
     out = work / "soc"
     Builder(
         soc, output_dir=str(out), compile_gateware=True, compile_software=False
