@@ -38,15 +38,42 @@ its board's identity, by patching the ROM, only done once here and committed.
 
 **`base.bit` is flashed as is.** It is already patched, so it no longer
 contains the placeholder, and running the identity patch on it is refused.
-The reset path must skip the flash-time patch. The committed `base.bit`
-predates the identity ROM (it was built with the old `-DFPGA_ID=64`); it
-behaves identically on the network and needs no rebuild.
+The reset path must skip the flash-time patch.
+
+## The base image also fixes the PHY
+
+The committed `base.bit` was rebuilt (2026-12) with the firmware from the
+live-VGA change. That firmware brings the LAN8720A up at 100 Mbit/s full
+duplex at boot when the PHY came out of power-up with auto-negotiation off
+(`../sw/phy.h`, `../README.md` "Ethernet PHY bring-up"). Every reset and
+release flashes this image, so a board picks the fix up on its first reset
+after a power cycle, whatever design it runs next. The PHY keeps the setting
+until it loses power.
+
+The previous image predated the identity ROM (old `-DFPGA_ID=64`). This one
+carries the ROM, patched to board 64 as described above.
+
+Build record for the committed file:
+
+| | |
+|---|---|
+| `base.bit` sha256 | `d20a0aa6635971ce7305…` (`sha256sum firmware/base/base.bit` for the full hash) |
+| unpatched `cloud_fpga_soc.bit` sha256 | `e29cd4cd04ab29822ed4…` |
+| `firmware_rom.bin` sha256 | `c0ff5b2105c3a5bb…` (39824 bytes); the SoC's ROM init matches it word for word |
+| LiteX / LiteEth | `722f8ea2…` / `276c9e37…`, the `sandbox/Dockerfile` pins |
+| Gateware tools | YoWASP yosys 0.71 / nextpnr-ecp5 0.11.1 (prjtrellis from the same package), not the image's oss-cad-suite 2026-06-18, so a rebuild in the image is functionally the same but not byte-identical |
+| Identity patch | board 64, 256 config lines in one BRAM; patching the result again is refused (no placeholder left) |
+
+With YoWASP, `yowasp-ecpbram` doesn't mount the Trellis database (its
+`ecpunpack`/`ecppack` do). Wrap it so it runs `ecpbram.wasm` with
+`resources=["share"]`, or use the image's native prjtrellis.
 
 ## Building `base.bit` (one-time, committed to the repo)
 
 Requires the `litex-ecp5` toolchain env (Amaranth → Yosys → nextpnr-ecp5 →
 ecppack) plus `ecpunpack`/`ecpbram` for the identity patch. Build once and
-commit the artifact; it never needs rebuilding.
+commit the artifact. Rebuild only when the base image's firmware should
+change; the 2026-12 rebuild was for the PHY fix.
 
 ```bash
 conda activate litex-ecp5
