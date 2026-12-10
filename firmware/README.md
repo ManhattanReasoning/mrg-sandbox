@@ -55,3 +55,23 @@ selects one when more than one matches. Headers should be included by the
 Verilog source, not passed as separate modules. Existing single-file calls
 keep working. Python helper imports already resolve beside the design file;
 the cloud source-bundle feature supplies those files to the exporter.
+
+## Bridge wire protocol: bulk reads (protocol version 2)
+
+The Wishbone-over-TCP bridge (`sw/wishbone_tcp.c`) answers, besides plain
+writes (`0x01`, `0x81` fixed-address) and reads (`0x02`):
+
+| Op | Request (after the 8-byte header) | Reply |
+| --- | --- | --- |
+| `0x05` INFO | length 0, address 0, no data | 4 words: `0x4D524746` ("MRGF"), version `2`, capability bits (1 FIFO read, 2 sweep, 4 dirty sweep), `max_dirty_pages << 16 \| region_words` |
+| `0x82` FIFO read | address = one register; data `[count]` | that register read `count` times (up to 2^24-1 words) |
+| `0x03` sweep | address = window; data `[page_reg, first_page, n_pages, words_per_page]` | per page: write the page number to `page_reg`, read the window |
+| `0x04` dirty sweep | address = window; data `[page_reg, dirty_base, n_pages, words_per_page]` | reads (and so clears) the design's dirty bitmap, then per dirty page: its index word, then its words; 0 words if nothing changed |
+
+Replies keep the usual format (status byte, 24-bit word count, words), so the
+host agent and the API relay them unchanged. Firmware before version 2
+answers `0x05`, `0x03` and `0x04` with an error, which is how clients detect
+it, but reads `0x82` as a plain incrementing read: never send `0x82` without
+checking INFO first. Long replies are generated as they are sent, into a
+4 KB transmit ring that lwIP sends from without copying (`sw/wb_engine.h`,
+`sw/wb_stream.h`; tested natively in `tests/unit/native/`).

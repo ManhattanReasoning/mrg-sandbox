@@ -57,6 +57,13 @@ SECTIONS
         _ebss = .;
     } > ram
 
+    /* The stack grows down from the top of SRAM (crt0.S) into whatever
+     * .data and .bss leave. lwIP's deepest call chain plus the bridge's
+     * callbacks use well under 1 KB; fail the link rather than let a bigger
+     * buffer eat into that. */
+    ASSERT(_ebss + 1024 <= ORIGIN(ram) + LENGTH(ram),
+           "less than 1 KB of SRAM left for the stack")
+
     /DISCARD/ : {
         *(.comment)
         *(.eh_frame .eh_frame*)
