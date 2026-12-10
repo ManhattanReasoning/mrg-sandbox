@@ -56,13 +56,19 @@
  *   [0] WB_INFO_MAGIC ("MRGF")
  *   [1] protocol version (2: the ops below; 1 was write/read only)
  *   [2] capability bits, WB_CAP_*
- *   [3] (WB_DIRTY_MAX_PAGES << 16) | WB_REGION_WORDS */
+ *   [3] (WB_DIRTY_MAX_PAGES << 16) | WB_REGION_WORDS
+ *   [4] Ethernet link state (phy.h, PHY_STATE_*: speed, link, PHY address);
+ *       clients must accept 4 or more words. */
 #define WB_INFO_MAGIC      0x4D524746u
 #define WB_PROTOCOL_VERSION 2u
 #define WB_CAP_READ_FIFO   (1u << 0)
 #define WB_CAP_SWEEP       (1u << 1)
 #define WB_CAP_SWEEP_DIRTY (1u << 2)
-#define WB_INFO_WORDS      4u
+#define WB_INFO_WORDS      5u
+/* The link state word; the includer may point it at the PHY state. */
+#ifndef WB_LINK_STATE
+#define WB_LINK_STATE 0u
+#endif
 
 #define WB_HEADER_LEN  8u
 /* Largest legal request: a write of every word in the region. */
@@ -205,6 +211,7 @@ static inline void wb_engine_plain(struct wb_engine *e, const uint8_t *req,
         wb_engine_put32(e, WB_PROTOCOL_VERSION);
         wb_engine_put32(e, WB_CAP_READ_FIFO | WB_CAP_SWEEP | WB_CAP_SWEEP_DIRTY);
         wb_engine_put32(e, ((uint32_t)WB_DIRTY_MAX_PAGES << 16) | WB_REGION_WORDS);
+        wb_engine_put32(e, WB_LINK_STATE);
         return;
     }
 

@@ -59,6 +59,7 @@
 
 static uint32_t txslot = 0;
 static int tx_busy;   /* a frame was started and may still be in the MAC */
+extern uint32_t eth_tx_gap_us;   /* wishbone_tcp.c, from the link speed */
 
 static inline uint8_t *tx_buf(void)
 {
@@ -117,8 +118,8 @@ static err_t low_level_output(struct netif *netif, struct pbuf *p)
      * overwritten. Frames that went out back to back were lost on the
      * boards, and each loss cost a ~1.5 s TCP retransmission timeout. So
      * wait for the previous frame's "done" event (the reader has handed the
-     * whole slot to the MAC), then for the MAC's FIFO (<= 128 bytes, ~10 us
-     * at 100 Mbit) and the gap to drain: 15 us. */
+     * whole slot to the MAC), then for the MAC's FIFO (<= 128 bytes) and the
+     * gap to drain: eth_tx_gap_us, 15 us at 100 Mbit/s, 120 us at 10. */
     if (tx_busy) {
         while (!(ethmac_sram_reader_ev_pending_read() & ETHMAC_EV_SRAM_READER))
             ethernetif_rx_stash();
@@ -127,7 +128,7 @@ static err_t low_level_output(struct netif *netif, struct pbuf *p)
         for (;;) {
             ethernetif_rx_stash();
             timer0_update_value_write(1);
-            if (t0 - timer0_value_read() >= CONFIG_CLOCK_FREQUENCY / 1000000 * 15)
+            if (t0 - timer0_value_read() >= CONFIG_CLOCK_FREQUENCY / 1000000 * eth_tx_gap_us)
                 break;
         }
     }

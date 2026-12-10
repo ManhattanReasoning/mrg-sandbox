@@ -76,6 +76,9 @@ struct board_identity board_identity;
 
 static volatile uint32_t *user_region = (volatile uint32_t *)USER_BASE;
 
+/* Ethernet link state from phy_init() (phy.h), reported by OP_INFO. */
+static uint32_t link_state;
+#define WB_LINK_STATE link_state
 #define WB_READ(w)      (user_region[(w)])
 #define WB_WRITE(w, v)  (user_region[(w)] = (v))
 #define WB_REGION_WORDS USER_REGION_WORDS
@@ -302,6 +305,95 @@ static err_t bridge_accept(void *arg, struct tcp_pcb *new_pcb, err_t err)
     return ERR_OK;
 }
 
+/* ---- PHY (MDIO, bit-banged through LiteEth's ethphy_mdio CSRs) ----------- */
+
+/* Microseconds to wait between frames once the previous one has left the
+ * TX slot (ethernetif.c): its tail in the MAC's FIFO plus the inter-frame
+ * gap, at the link's speed. Unknown speed: assume 10 Mbit/s. */
+uint32_t eth_tx_gap_us = 120;
+
+static uint32_t now_ms(void)
+{
+    timer0_update_value_write(1);
+    return (0xFFFFFFFFu - timer0_value_read()) / (CONFIG_CLOCK_FREQUENCY / 1000);
+}
+
+#ifdef CSR_ETHPHY_MDIO_W_ADDR
+#define MDIO_CLK 0x01
+#define MDIO_OE  0x02
+#define MDIO_DO  0x04
+
+static void mdio_delay(void)
+{
+    for (volatile int i = 0; i < 100; i++)
+        ;
+}
+
+static void mdio_bits(uint32_t word, int n)
+{
+    word <<= 32 - n;
+    for (; n > 0; n--, word <<= 1) {
+        uint32_t d = (word & 0x80000000u) ? MDIO_DO : 0;
+        ethphy_mdio_w_write(MDIO_OE | d);
+        mdio_delay();
+        ethphy_mdio_w_write(MDIO_OE | d | MDIO_CLK);
+        mdio_delay();
+        ethphy_mdio_w_write(MDIO_OE | d);
+    }
+}
+
+static void mdio_release(void)
+{
+    for (int i = 0; i < 2; i++) {
+        mdio_delay();
+        ethphy_mdio_w_write(MDIO_CLK);
+        mdio_delay();
+        ethphy_mdio_w_write(0);
+    }
+}
+
+static uint32_t mdio_read(uint32_t addr, uint32_t reg)
+{
+    uint32_t v = 0;
+    mdio_bits(0xFFFFFFFFu, 32);                /* preamble */
+    mdio_bits((0x1u << 12) | (0x2u << 10) | (addr << 5) | reg, 14);
+    mdio_release();                            /* turnaround */
+    for (int i = 0; i < 16; i++) {
+        v = (v << 1) | (ethphy_mdio_r_read() & 1);
+        ethphy_mdio_w_write(MDIO_CLK);
+        mdio_delay();
+        ethphy_mdio_w_write(0);
+        mdio_delay();
+    }
+    mdio_release();
+    return v;
+}
+
+static void mdio_write(uint32_t addr, uint32_t reg, uint32_t value)
+{
+    mdio_bits(0xFFFFFFFFu, 32);
+    mdio_bits((0x1u << 12) | (0x1u << 10) | (addr << 5) | reg, 14);
+    mdio_bits((0x2u << 16) | (value & 0xFFFFu), 18);
+    mdio_release();
+}
+
+#define PHY_MDIO_READ(a, r)     mdio_read((a), (r))
+#define PHY_MDIO_WRITE(a, r, v) mdio_write((a), (r), (v))
+#define PHY_NOW_MS()            now_ms()
+#include "phy.h"
+#endif
+
+static void bring_up_phy(void)
+{
+#ifdef CSR_ETHPHY_MDIO_W_ADDR
+    link_state = phy_init();
+    if (phy_is_100(link_state))
+        eth_tx_gap_us = 15;
+#else
+    link_state = 1u << 5;                      /* PHY_STATE_NO_PHY */
+#endif
+}
+
 /* ---- Main ----------------------------------------------------------------- */
 
 int main(void)
@@ -321,6 +413,12 @@ int main(void)
         debug_leds_out_write(0x0A);
         while (1) ;
     }
+
+    /* 10/half with auto-negotiation off out of power-up: switch the PHY to
+     * auto-negotiation (100/full with the lab switch) before the network
+     * comes up. 0x0C (D8+D9) while waiting for the link. */
+    debug_leds_out_write(0x0C);
+    bring_up_phy();
 
     lwip_init();
 

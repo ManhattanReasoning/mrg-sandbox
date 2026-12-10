@@ -105,7 +105,7 @@ def test_pipelined_mixed_requests(harness, feed, send, lag):
     reqs = [
         (write(0x100, [1, 2, 3]), ok()),
         (read(0x100, 3), ok([1, 2, 3])),
-        (info(), ok([INFO_MAGIC, 2, 0b111, (512 << 16) | 512])),
+        (info(), ok([INFO_MAGIC, 2, 0b111, (512 << 16) | 512, 0])),
         (fifo(7 * 4, 5), ok(list(range(1000, 1005)))),
         (sweep(0x400, 0x00C, 2, 3, 256),
          ok([w for p in (2, 3, 4) for w in window_words(p)])),
@@ -122,16 +122,16 @@ def test_pipelined_mixed_requests(harness, feed, send, lag):
                       (65, 9), (65, 8)]
 
 
-def test_info_reply_is_four_words():
-    # Documented layout, pinned: the SDK's feature detection reads it.
-    expect = ok([INFO_MAGIC, 2, 0b111, (512 << 16) | 512])
-    assert len(expect) == 20
+def test_info_reply_is_five_words():
+    # Documented layout, pinned: the SDK reads the first four, then the link.
+    expect = ok([INFO_MAGIC, 2, 0b111, (512 << 16) | 512, 0])
+    assert len(expect) == 24
 
 
 @pytest.mark.parametrize("bad", [head(0x05, 1, 0) + b"\0\0\0\0", head(0x05, 0, 4)])
 def test_info_with_arguments_is_refused(harness, bad):
     sent, _, _ = run(harness, bad + info())
-    assert sent == ERROR + ok([INFO_MAGIC, 2, 0b111, (512 << 16) | 512])
+    assert sent == ERROR + ok([INFO_MAGIC, 2, 0b111, (512 << 16) | 512, 0])
 
 
 @pytest.mark.parametrize("lag", [0, 1460, 4000])
@@ -161,7 +161,7 @@ def test_dirty_sweep_sends_page_records(harness):
 def test_oversized_write_is_refused_and_its_payload_skipped(harness):
     big = write(0, list(range(600)))                  # 600 > 512 words
     sent, writes, _ = run(harness, big + read(0x100, 1) + info(), feed=100)
-    assert sent == ERROR + ok([0]) + ok([INFO_MAGIC, 2, 0b111, (512 << 16) | 512])
+    assert sent == ERROR + ok([0]) + ok([INFO_MAGIC, 2, 0b111, (512 << 16) | 512, 0])
     assert writes == []
 
 
