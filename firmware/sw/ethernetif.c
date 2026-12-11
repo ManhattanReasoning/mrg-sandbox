@@ -50,13 +50,45 @@
  */
 #include "identity.h"
 
+/* Pace transmitted frames in software (see low_level_output). */
+#ifndef ETH_TX_PACING
+#define ETH_TX_PACING 1
+#endif
+
 /* ---- TX state ---------------------------------------------------------- */
 
 static uint32_t txslot = 0;
+static int tx_busy;   /* a frame was started and may still be in the MAC */
+extern uint32_t eth_tx_gap_us;   /* wishbone_tcp.c, from the link speed */
 
 static inline uint8_t *tx_buf(void)
 {
     return (uint8_t *)(ETHMAC_BASE + ETHMAC_SLOT_SIZE * (ETHMAC_RX_SLOTS + txslot));
+}
+
+/* ---- Receive queue -----------------------------------------------------
+ *
+ * The MAC has only two RX slots, and a frame that arrives while both are
+ * full is dropped. The CPU can be busy for a while without returning to the
+ * main loop: generating a long reply, or waiting for each transmitted frame
+ * to leave (see low_level_output). So those loops call ethernetif_rx_stash(),
+ * which copies waiting frames into pool pbufs (at most PBUF_POOL_SIZE) and
+ * frees the slots; ethernetif_input() hands the stashed frames to lwIP first.
+ */
+static struct pbuf *low_level_input(struct netif *netif);
+static struct pbuf *rxq[PBUF_POOL_SIZE];
+static uint32_t rxq_head, rxq_count;
+
+void ethernetif_rx_stash(void)
+{
+    while (rxq_count < PBUF_POOL_SIZE &&
+           (ethmac_sram_writer_ev_pending_read() & ETHMAC_EV_SRAM_WRITER)) {
+        struct pbuf *p = low_level_input(NULL);
+        if (p == NULL)
+            break;
+        rxq[(rxq_head + rxq_count) % PBUF_POOL_SIZE] = p;
+        rxq_count++;
+    }
 }
 
 /* ---- Transmit ---------------------------------------------------------- */
@@ -77,6 +109,31 @@ static err_t low_level_output(struct netif *netif, struct pbuf *p)
     /* Wait until the DMA reader is free. */
     while (!ethmac_sram_reader_ready_read())
         ;
+#if ETH_TX_PACING
+    /* One frame on the wire at a time. Waiting for the reader's command
+     * queue alone is not enough: the frame it took may still be streaming
+     * (~120 us for a full one at 100 Mbit), and the next would follow it
+     * with too short an inter-frame gap (LiteEth's RMII gap counts too few
+     * cycles), or, with both TX slots busy, the slot being sent could be
+     * overwritten. Frames that went out back to back were lost on the
+     * boards, and each loss cost a ~1.5 s TCP retransmission timeout. So
+     * wait for the previous frame's "done" event (the reader has handed the
+     * whole slot to the MAC), then for the MAC's FIFO (<= 128 bytes) and the
+     * gap to drain: eth_tx_gap_us, 15 us at 100 Mbit/s, 120 us at 10. */
+    if (tx_busy) {
+        while (!(ethmac_sram_reader_ev_pending_read() & ETHMAC_EV_SRAM_READER))
+            ethernetif_rx_stash();
+        timer0_update_value_write(1);
+        uint32_t t0 = timer0_value_read();
+        for (;;) {
+            ethernetif_rx_stash();
+            timer0_update_value_write(1);
+            if (t0 - timer0_value_read() >= CONFIG_CLOCK_FREQUENCY / 1000000 * eth_tx_gap_us)
+                break;
+        }
+    }
+    ethmac_sram_reader_ev_pending_write(ETHMAC_EV_SRAM_READER);
+#endif
 
     /* 0x0F: TX ready, about to copy and send */
     debug_leds_out_write(0x0F);
@@ -99,6 +156,7 @@ static err_t low_level_output(struct netif *netif, struct pbuf *p)
     ethmac_sram_reader_slot_write(txslot);
     ethmac_sram_reader_length_write(len);
     ethmac_sram_reader_start_write(1);
+    tx_busy = 1;
 
     txslot = (txslot + 1) % ETHMAC_TX_SLOTS;
 
@@ -155,7 +213,14 @@ static struct pbuf *low_level_input(struct netif *netif)
  */
 void ethernetif_input(struct netif *netif)
 {
-    struct pbuf *p = low_level_input(netif);
+    struct pbuf *p;
+    if (rxq_count) {
+        p = rxq[rxq_head];
+        rxq_head = (rxq_head + 1) % PBUF_POOL_SIZE;
+        rxq_count--;
+    } else {
+        p = low_level_input(netif);
+    }
     if (p == NULL)
         return;
 
@@ -188,6 +253,7 @@ err_t ethernetif_init(struct netif *netif)
     ethmac_sram_reader_ev_pending_write(ETHMAC_EV_SRAM_READER);
 
     txslot = 0;
+    tx_busy = 0;
 
     return ERR_OK;
 }

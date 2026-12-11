@@ -55,3 +55,50 @@ selects one when more than one matches. Headers should be included by the
 Verilog source, not passed as separate modules. Existing single-file calls
 keep working. Python helper imports already resolve beside the design file;
 the cloud source-bundle feature supplies those files to the exporter.
+
+## Bridge wire protocol: bulk reads (protocol version 2)
+
+The Wishbone-over-TCP bridge (`sw/wishbone_tcp.c`) answers, besides plain
+writes (`0x01`, `0x81` fixed-address) and reads (`0x02`):
+
+| Op | Request (after the 8-byte header) | Reply |
+| --- | --- | --- |
+| `0x05` INFO | length 0, address 0, no data | 5 words: `0x4D524746` ("MRGF"), version `2`, capability bits (1 FIFO read, 2 sweep, 4 dirty sweep), `max_dirty_pages << 16 \| region_words`, Ethernet link state (see below). Clients must accept 4 or more |
+| `0x82` FIFO read | address = one register; data `[count]` | that register read `count` times (up to 2^24-1 words) |
+| `0x03` sweep | address = window; data `[page_reg, first_page, n_pages, words_per_page]` | per page: write the page number to `page_reg`, read the window |
+| `0x04` dirty sweep | address = window; data `[page_reg, dirty_base, n_pages, words_per_page]` | reads (and so clears) the design's dirty bitmap, then per dirty page: its index word, then its words; 0 words if nothing changed |
+
+Replies keep the usual format (status byte, 24-bit word count, words), so the
+host agent and the API relay them unchanged. Firmware before version 2
+answers `0x05`, `0x03` and `0x04` with an error, which is how clients detect
+it, but reads `0x82` as a plain incrementing read: never send `0x82` without
+checking INFO first. Long replies are generated as they are sent, into a
+4 KB transmit ring that lwIP sends from without copying (`sw/wb_engine.h`,
+`sw/wb_stream.h`; tested natively in `tests/unit/native/`).
+
+## Ethernet PHY bring-up
+
+The boards' LAN8720A PHYs latch MODE = 000 at power-up: 10BASE-T half duplex
+with auto-negotiation off (register 0 = 0x0000, register 18 = 0x6001,
+register 31 = 0x0044). At boot, before lwIP starts, the firmware reads the
+PHY over MDIO (LiteEth's bit-banged `ethphy_mdio` CSRs). **Only if
+auto-negotiation is off**, it sets MODE = 111 in register 18 (keeping the
+PHY address), soft-resets the PHY (register 0 = 0x8000), and waits up to
+3 s for the link (`sw/phy.h`; native tests in `tests/unit/native/test_phy.py`).
+With the lab switch that gives 100 Mbit/s full duplex. No PHY answering, or
+no link in time, leaves things as they are; boot never hangs.
+
+The PHY keeps this setting until it loses power: a reflash doesn't reset it.
+So once a board has run this firmware, it stays at 100/full, even under
+older bitstreams, until it is power cycled. The fifth INFO word reports
+the result:
+
+- bits 2..0: register 31's speed (1 = 10 half, 5 = 10 full, 2 = 100 half,
+  6 = 100 full)
+- bit 3: link up
+- bit 4: switched to auto-negotiation at this boot
+- bit 5: no PHY found
+- bits 12..8: PHY address
+
+The gap between transmitted frames follows the speed: 15 us at 100 Mbit/s,
+120 us otherwise.

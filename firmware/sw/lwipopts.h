@@ -30,15 +30,20 @@
  * The VexRiscV SRAM is only 16 KB (0x4000).  Every byte counts.
  *
  * Budget breakdown (approximate):
- *   PBUF_POOL (4 * 1524 + pbuf overhead) ~6.3 KB  -- statically in BSS
- *   lwIP memp pools (PCBs, segments)     ~0.9 KB  -- statically in BSS
- *   MEM_SIZE heap                        ~3.0 KB  -- statically in BSS
- *   Stack + globals                      ~1.5 KB
- *   -----------------------------------------------
- *   Total                               ~11.7 KB  (fits in 16 KB)
+ *   PBUF_POOL (4 * 1524 + pbuf overhead) ~6.2 KB  -- statically in BSS
+ *   lwIP memp pools (PCBs, segments)     ~1.0 KB  -- statically in BSS
+ *   MEM_SIZE heap                        ~1.0 KB  -- statically in BSS
+ *   Bridge request buffer + TX ring      ~6.1 KB  -- statically in BSS
+ *   Stack                                 rest (~1.6 KB; the build checks
+ *                                         that at least 1 KB is left)
+ *
+ * The heap is small because the bridge sends without copying: response
+ * bytes stay in its own TX ring (wb_engine.h) until acknowledged, and lwIP
+ * allocates only the ~70-byte header pbuf of each segment (plus ARP, ACKs
+ * and small pings) here. A copied full-size segment would need ~1.5 KB.
  */
 #define MEM_LIBC_MALLOC         0
-#define MEM_SIZE                (3 * 1024)
+#define MEM_SIZE                1024
 
 /*
  * VexRiscv (rv32i) traps on misaligned 32-bit accesses. lwIP's default
@@ -55,7 +60,8 @@
  * PBUF_POOL_SIZE = 4 gives 4 * (1524 - 54) = 5880 bytes of receive window
  * capacity, which is just enough to satisfy the TCP_WND sanity check below.
  */
-#define MEMP_NUM_PBUF           8
+/* One PBUF_ROM per queued segment (zero-copy writes reference the ring). */
+#define MEMP_NUM_PBUF           16
 #define MEMP_NUM_TCP_PCB        2
 #define MEMP_NUM_TCP_PCB_LISTEN 1
 #define MEMP_NUM_TCP_SEG        16
@@ -70,8 +76,13 @@
  * 4 * (1524 - 54) = 5880 >= TCP_WND = 4 * 1460 = 5840.  Passes by 40 bytes.
  * On a 10baseT link the window doesn't affect throughput anyway.
  */
+/*
+ * TCP_SND_BUF only caps what lwIP will queue; the bridge's 4 KB TX ring
+ * (wb_engine.h) is the real bound on bytes in flight. Allowing ~3 segments
+ * keeps one in flight while the peer acknowledges the two before it.
+ */
 #define TCP_MSS                 1460
-#define TCP_SND_BUF             (2 * TCP_MSS)
+#define TCP_SND_BUF             (3 * TCP_MSS)
 #define TCP_SND_QUEUELEN        (4 * TCP_SND_BUF / TCP_MSS)
 #define TCP_WND                 (4 * TCP_MSS)
 

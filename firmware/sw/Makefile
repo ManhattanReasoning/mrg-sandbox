@@ -97,10 +97,10 @@ firmware_rom.elf: $(ALL_OBJS) $(LIBS)
 crt0.o: crt0.S
 	$(AS) $(CFLAGS) -c -o $@ $<
 
-wishbone_tcp.o: wishbone_tcp.c identity.h
+wishbone_tcp.o: wishbone_tcp.c identity.h wb_engine.h wb_stream.h phy.h lwipopts.h
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-ethernetif.o: ethernetif.c identity.h
+ethernetif.o: ethernetif.c identity.h lwipopts.h
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 sys_arch.o: sys_arch.c
