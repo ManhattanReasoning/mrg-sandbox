@@ -56,6 +56,23 @@ Verilog source, not passed as separate modules. Existing single-file calls
 keep working. Python helper imports already resolve beside the design file;
 the cloud source-bundle feature supplies those files to the exporter.
 
+## Peripherals a user design can reach
+
+A user design sees nothing but its ports: the Wishbone slave contract, plus
+optional peripheral ports the SoC wires for it (HARDWARE.md has the details):
+
+- `gpio_i` / `gpio_o` / `gpio_oe`: the 20 signal pins of header J39
+  (`gpio.py`).
+- `spiflash_cs_n`, `spiflash_sck`, `spiflash_dq_o[3:0]`, `spiflash_dq_oe[3:0]`,
+  `spiflash_dq_i[3:0]` (and optionally `spiflash_blocked`): **read-only**
+  access to the 16 MB SPI configuration flash through the platform's
+  command filter (`spiflash.py`, `flashguard.py`; example in
+  `examples/spiflash_read/`).
+
+Designs may not instantiate pin-level primitives (I/O buffers, `USRMCLK`,
+JTAG, SerDes, global reset) or use `LOC` attributes; the export and SoC
+stages refuse them (`primitives.py`).
+
 ## Bridge wire protocol: bulk reads (protocol version 2)
 
 The Wishbone-over-TCP bridge (`sw/wishbone_tcp.c`) answers, besides plain

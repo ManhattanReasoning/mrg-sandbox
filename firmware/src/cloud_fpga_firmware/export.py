@@ -16,9 +16,14 @@ also validates width and direction and that no other ports exist, since
 soc.py's Migen Instance() wires up exactly these ports by name and would
 otherwise leave any extra port dangling.
 
-The one exception is user GPIO: a design may also expose gpio_i, gpio_o and
-gpio_oe to reach the board's free header pins (see gpio.py). They are
-optional in both languages and checked against gpio.GPIO_PORTS.
+The exceptions are the optional peripheral ports, in both languages: user
+GPIO (gpio_i, gpio_o, gpio_oe: the board's free header pins, see gpio.py)
+and the read-only SPI flash (spiflash_*: see spiflash.py), checked against
+gpio.GPIO_PORTS and spiflash.SPIFLASH_PORTS.
+
+Every export also checks the primitives the design instantiates
+(primitives.py): no I/O buffers, no USRMCLK, no LOC attributes -- a design
+reaches pins only through those ports.
 
 CLI:
     python -m cloud_fpga_firmware.export --design path/to/design.py --out OUT_DIR
@@ -35,6 +40,7 @@ import subprocess
 import sys
 import tempfile
 
+from . import spiflash
 from .gpio import (
     GPIO_PORTS,
     GpioContractError,
@@ -43,6 +49,7 @@ from .gpio import (
     module_interface,
     split_ports,
 )
+from .primitives import PrimitiveError, check_user_design
 
 # The Wishbone B4 slave contract every user design exposes; soc.py binds
 # these by name. clk/rst are omitted -- Amaranth adds them automatically for
@@ -140,7 +147,7 @@ def _verilog_wb_contract_str():
     return ", ".join(
         f"{name}[{width}] ({direction})"
         for name, (width, direction) in VERILOG_WB_PORTS.items()
-    ) + f"; plus {contract_str()}"
+    ) + f"; plus {contract_str()}; plus {spiflash.contract_str()}"
 
 
 def _read_verilog(design_path, sources=(), include_dirs=()):
@@ -195,11 +202,21 @@ def _module_ports(design_path, sources=(), include_dirs=()):
 
 def _matches_verilog_wb_contract(ports):
     """True if a module's ports are the Wishbone contract plus, optionally,
-    GPIO-named ports. Whether those GPIO ports are well formed is checked
-    separately (_check_gpio), so a malformed one gets its own error."""
+    GPIO- and spiflash-named ports. Whether those are well formed is checked
+    separately (_check_gpio, _check_spiflash), so a malformed one gets its
+    own error."""
     gpio = split_ports(ports)
-    rest = {name: shape for name, shape in ports.items() if name not in gpio}
-    return rest == VERILOG_WB_PORTS and set(gpio) <= set(GPIO_PORTS)
+    flash = spiflash.split_ports(ports)
+    rest = {
+        name: shape
+        for name, shape in ports.items()
+        if name not in gpio and name not in flash
+    }
+    return (
+        rest == VERILOG_WB_PORTS
+        and set(gpio) <= set(GPIO_PORTS)
+        and set(flash) <= set(spiflash.SPIFLASH_PORTS)
+    )
 
 
 def _check_gpio(ports, attrs=None, where=""):
@@ -210,22 +227,46 @@ def _check_gpio(ports, attrs=None, where=""):
         raise SystemExit(f"Bad GPIO ports{where}: {exc}. Expected {contract_str()}.")
 
 
-_GPIO_NAME = re.compile(r"\bgpio_(?:i|o|oe)\b")
+def _check_spiflash(ports, where=""):
+    """Raise SystemExit with the contract if a top's spiflash ports are malformed."""
+    try:
+        spiflash.spiflash_spec(spiflash.split_ports(ports))
+    except spiflash.SpiflashContractError as exc:
+        raise SystemExit(
+            f"Bad spiflash ports{where}: {exc}. Expected {spiflash.contract_str()}."
+        )
+
+
+def _check_ports(ports, attrs=None, where=""):
+    _check_gpio(ports, attrs, where)
+    _check_spiflash(ports, where)
+
+
+def _check_primitives(v_path):
+    """Refuse a design that instantiates a pin-level primitive (primitives.py)."""
+    try:
+        check_user_design(v_path)
+    except PrimitiveError as exc:
+        raise SystemExit(f"Refused design: {exc}")
+
+
+_GPIO_NAME = re.compile(r"\b(?:gpio_(?:i|o|oe)|spiflash_\w+)\b")
 
 
 def _check_exported_gpio(v_path):
-    """Check the GPIO ports of the exported user_design, attributes included.
+    """Check the GPIO and spiflash ports of the exported user_design,
+    attributes included.
 
     The final word on directions: an Amaranth signal the design never drives
     is exported as an input, so a gpio_oe left undriven is caught here.
-    Skipped (no second yosys pass over a large netlist) when no GPIO port
-    name appears in the file at all.
+    Skipped (no second yosys pass over a large netlist) when no GPIO or
+    spiflash port name appears in the file at all.
     """
     with open(v_path) as f:
         if not _GPIO_NAME.search(f.read()):
             return
     ports, attrs = module_interface(v_path)
-    _check_gpio(ports, attrs)
+    _check_ports(ports, attrs)
 
 
 def resolve_verilog_top(design_path, top=None, sources=(), include_dirs=()):
@@ -269,14 +310,14 @@ def resolve_verilog_top(design_path, top=None, sources=(), include_dirs=()):
                 f"Module {top!r} in {design_path} does not expose the "
                 f"required Wishbone slave contract: {_verilog_wb_contract_str()}."
             )
-        _check_gpio(modules[top], where=f" on {top!r}")
+        _check_ports(modules[top], where=f" on {top!r}")
         return top
 
     candidates = [
         name for name, ports in modules.items() if _matches_verilog_wb_contract(ports)
     ]
     if len(candidates) == 1:
-        _check_gpio(modules[candidates[0]], where=f" on {candidates[0]!r}")
+        _check_ports(modules[candidates[0]], where=f" on {candidates[0]!r}")
         return candidates[0]
 
     found = ", ".join(candidates) or "none"
@@ -319,6 +360,7 @@ def export_verilog_design(design_path, out_dir, top=None, sources=(), include_di
 
     subprocess.run(["yosys", "-q", "-s", ys_path], check=True)
     _check_exported_gpio(v_path)
+    _check_primitives(v_path)
     print(f"[export] {v_path}")
     return v_path
 
@@ -332,15 +374,16 @@ def _is_wishbone_design(obj):
 
 def design_ports(dut):
     """The port list passed to Verilog generation: the fixed Wishbone ports,
-    then whichever optional GPIO ports (gpio.GPIO_PORTS) the design has."""
+    then whichever optional GPIO (gpio.GPIO_PORTS) and spiflash
+    (spiflash.SPIFLASH_PORTS) ports the design has."""
     from amaranth.hdl import Signal
 
-    gpio = [
+    optional = [
         getattr(dut, name)
-        for name in GPIO_PORTS
+        for name in (*GPIO_PORTS, *spiflash.SPIFLASH_PORTS)
         if isinstance(getattr(dut, name, None), Signal)
     ]
-    return [getattr(dut, name) for name in WB_PORTS] + gpio
+    return [getattr(dut, name) for name in WB_PORTS] + optional
 
 
 def resolve_top(mod):
@@ -433,6 +476,7 @@ def export_user_design(design_path, out_dir, project_root=None):
 
     subprocess.run(["yosys", "-q", "-s", ys_path], check=True)
     _check_exported_gpio(v_path)
+    _check_primitives(v_path)
     print(f"[export] {v_path}")
     return v_path
 
