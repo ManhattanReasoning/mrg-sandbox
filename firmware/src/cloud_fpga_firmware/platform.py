@@ -24,6 +24,7 @@ from litex.build.generic_platform import IOStandard, Misc, Pins, Subsignal
 from litex.build.lattice import LatticePlatform
 
 from .gpio import GPIO_PINS
+from .spiflash import FLASH_IOSTANDARD, FLASH_PINS
 
 _io = [
     # 12 MHz from FTDI U1. JP2 must be installed; JP1 must be removed.
@@ -83,4 +84,25 @@ def gpio_io(spec):
             Misc(f"PULLMODE={pull}"),
         )
         for n, (pin, pull) in enumerate(zip(GPIO_PINS, spec.pull))
+    ]
+
+
+def spiflash_io():
+    """Platform resource ("user_spiflash", 0): the SPI configuration flash's
+    chip select and four data lines (spiflash.FLASH_PINS), pulled up.
+
+    Only soc.py's SpiFlashGuard drives these; a user design never sees the
+    resource. The flash clock is the dedicated MCLK pin, reached through the
+    USRMCLK primitive, so it is not a resource.
+    """
+    p = FLASH_PINS
+    return [
+        (
+            "user_spiflash",
+            0,
+            Subsignal("cs_n", Pins(p["cs_n"])),
+            Subsignal("dq", Pins(" ".join(p[f"dq{n}"] for n in range(4)))),
+            IOStandard(FLASH_IOSTANDARD),
+            Misc("PULLMODE=UP"),
+        )
     ]
