@@ -43,7 +43,9 @@ def run(harness, requests: bytes, feed=1460, send=1460, lag=0, dirty=None):
     assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr
     lines = proc.stdout.splitlines()
     sent = bytes.fromhex(lines[0])
-    writes = [tuple(map(int, ln.split()[1:])) for ln in lines[1:] if ln.startswith("W ")]
+    writes = [
+        tuple(map(int, ln.split()[1:])) for ln in lines[1:] if ln.startswith("W ")
+    ]
     pops = int(lines[-1].split("=")[1])
     return sent, writes, pops
 
@@ -77,7 +79,8 @@ def sweep(window, page_reg, first, n_pages, wpp):
 
 
 def dirty_sweep(window, page_reg, dirty_base, n_pages, wpp):
-    return head(0x04, 4, window) + struct.pack(">4I", page_reg, dirty_base, n_pages, wpp)
+    args = struct.pack(">4I", page_reg, dirty_base, n_pages, wpp)
+    return head(0x04, 4, window) + args
 
 
 def ok(words=()):
