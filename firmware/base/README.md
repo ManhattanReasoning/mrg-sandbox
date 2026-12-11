@@ -42,7 +42,7 @@ The reset path must skip the flash-time patch.
 
 ## The base image also fixes the PHY
 
-The committed `base.bit` was rebuilt (2026-12) with the firmware from the
+The committed `base.bit` was rebuilt (2026-12, in the sandbox image) with the firmware from the
 live-VGA change. That firmware brings the LAN8720A up at 100 Mbit/s full
 duplex at boot when the PHY came out of power-up with auto-negotiation off
 (`../sw/phy.h`, `../README.md` "Ethernet PHY bring-up"). Every reset and
@@ -57,11 +57,12 @@ Build record for the committed file:
 
 | | |
 |---|---|
-| `base.bit` sha256 | `d20a0aa6635971ce7305…` (`sha256sum firmware/base/base.bit` for the full hash) |
-| unpatched `cloud_fpga_soc.bit` sha256 | `e29cd4cd04ab29822ed4…` |
-| `firmware_rom.bin` sha256 | `c0ff5b2105c3a5bb…` (39824 bytes); the SoC's ROM init matches it word for word |
+| `base.bit` sha256 | `17126cd52bafadb8e6dd…` (`sha256sum firmware/base/base.bit` for the full hash) |
+| unpatched `cloud_fpga_soc.bit` sha256 | `68bb410e0412038e5660…` |
+| `firmware_rom.bin` sha256 | `8546b413de4612fa…` (39960 bytes) |
 | LiteX / LiteEth | `722f8ea2…` / `276c9e37…`, the `sandbox/Dockerfile` pins |
-| Gateware tools | YoWASP yosys 0.71 / nextpnr-ecp5 0.11.1 (prjtrellis from the same package), not the image's oss-cad-suite 2026-06-18, so a rebuild in the image is functionally the same but not byte-identical |
+| Gateware tools | the sandbox image's own toolchain (`mrg-sandbox@sha256:6ecaf8ad…`, linux/arm64): Yosys 0.66+105, nextpnr-0.10-80, its prjtrellis for the patch |
+| Hardware check | on a board whose PHY was at 10 half: after this image, 100 full (2026-12-11) |
 | Identity patch | board 64, 256 config lines in one BRAM; patching the result again is refused (no placeholder left) |
 
 With YoWASP, `yowasp-ecpbram` doesn't mount the Trellis database (its
