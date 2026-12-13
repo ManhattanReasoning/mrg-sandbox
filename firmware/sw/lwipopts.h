@@ -98,6 +98,11 @@
 #define CHECKSUM_CHECK_UDP      1
 #define CHECKSUM_CHECK_TCP      1
 
+/* Sum 32 bits at a time (lwIP's algorithm 3): about half the work of the
+ * default 16-bit loop on this 32-bit CPU, and every byte the bridge sends is
+ * summed once. */
+#define LWIP_CHKSUM_ALGORITHM   3
+
 /* ---- IP reassembly ----------------------------------------------------- */
 #define IP_REASSEMBLY           0   /* no fragmented packets expected; saves memp */
 #define IP_FRAG                 0

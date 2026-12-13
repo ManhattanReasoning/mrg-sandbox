@@ -91,6 +91,51 @@ void ethernetif_rx_stash(void)
     }
 }
 
+/*
+ * Copy a pbuf chain into a TX slot with 32-bit stores. Every store to the
+ * slot is an uncached bus write, so storing bytes (memcpy at -Os) cost four
+ * bus writes per word. The chain's pieces start at any byte offset (the
+ * payload pbufs point into the bridge's ring), so bytes are merged into
+ * whole little-endian words: aligned source words are shifted into place,
+ * odd leading/trailing bytes go one at a time. Returns the frame length.
+ */
+static uint32_t copy_to_slot(volatile uint32_t *dst, const struct pbuf *p)
+{
+    uint32_t acc = 0, nacc = 0, len = 0;    /* nacc: bytes held in acc */
+    for (const struct pbuf *q = p; q != NULL; q = q->next) {
+        const uint8_t *src = (const uint8_t *)q->payload;
+        uint32_t n = q->len;
+        len += n;
+        while (n && ((uintptr_t)src & 3)) {
+            acc |= (uint32_t)*src++ << (8 * nacc);
+            n--;
+            if (++nacc == 4) { *dst++ = acc; acc = 0; nacc = 0; }
+        }
+        const uint32_t *w = (const uint32_t *)src;
+        uint32_t words = n / 4;
+        if (nacc == 0) {
+            for (uint32_t i = 0; i < words; i++)
+                *dst++ = w[i];
+        } else {
+            uint32_t lo = 8 * nacc, hi = 32 - lo;
+            for (uint32_t i = 0; i < words; i++) {
+                uint32_t v = w[i];
+                *dst++ = acc | (v << lo);
+                acc = v >> hi;
+            }
+        }
+        src += 4 * words;
+        n -= 4 * words;
+        while (n--) {
+            acc |= (uint32_t)*src++ << (8 * nacc);
+            if (++nacc == 4) { *dst++ = acc; acc = 0; nacc = 0; }
+        }
+    }
+    if (nacc)
+        *dst = acc;
+    return len;
+}
+
 /* ---- Transmit ---------------------------------------------------------- */
 
 /*
@@ -105,6 +150,17 @@ static err_t low_level_output(struct netif *netif, struct pbuf *p)
 
     /* 0x0E: entered low_level_output, waiting for TX ready */
     debug_leds_out_write(0x0E);
+
+    /* Copy the frame into the free TX slot first, while the previous frame
+     * (in the other slot) is still on the wire, so the copy costs no wire
+     * time. This slot held the frame before the previous one, and that one
+     * finished before the previous one started (the pacing below waits for
+     * it), so nothing is reading it. */
+    if (p->tot_len > ETHMAC_SLOT_SIZE)
+        return ERR_BUF;       /* frame too large -- should not happen */
+    uint32_t len = copy_to_slot((volatile uint32_t *)tx_buf(), p);
+    /* No cache flush: the MAC's slots are in the uncached I/O region
+     * (0xB0000000), so the stores above went straight to its SRAM. */
 
     /* Wait until the DMA reader is free. */
     while (!ethmac_sram_reader_ready_read())
@@ -135,23 +191,8 @@ static err_t low_level_output(struct netif *netif, struct pbuf *p)
     ethmac_sram_reader_ev_pending_write(ETHMAC_EV_SRAM_READER);
 #endif
 
-    /* 0x0F: TX ready, about to copy and send */
+    /* 0x0F: TX ready, about to send */
     debug_leds_out_write(0x0F);
-    (void)0;
-
-    uint8_t *dst = tx_buf();
-    uint32_t len = 0;
-
-    /* Walk the pbuf chain and copy each segment into the TX DMA slot. */
-    for (struct pbuf *q = p; q != NULL; q = q->next) {
-        if (len + q->len > ETHMAC_SLOT_SIZE)
-            return ERR_BUF;   /* frame too large -- should not happen */
-        memcpy(dst + len, q->payload, q->len);
-        len += q->len;
-    }
-
-    /* CPU wrote the frame; flush dcache so the DMA reader sees the new data. */
-    flush_cpu_dcache();
 
     ethmac_sram_reader_slot_write(txslot);
     ethmac_sram_reader_length_write(len);
@@ -186,11 +227,16 @@ static struct pbuf *low_level_input(struct netif *netif)
 
     uint8_t *src = (uint8_t *)(ETHMAC_BASE + ETHMAC_SLOT_SIZE * rxslot);
 
-    /* DMA wrote this frame; flush dcache so the CPU sees the new data. */
-    flush_cpu_dcache();
-
+    /* No cache flush: the RX slots are in the uncached I/O region. */
     struct pbuf *p = pbuf_alloc(PBUF_RAW, rxlen, PBUF_POOL);
-    if (p != NULL) {
+    if (p != NULL && p->next == NULL && ((uintptr_t)p->payload & 3) == 0) {
+        /* One pool pbuf holds a whole frame: copy it in words (each read of
+         * the slot is an uncached bus read). */
+        const volatile uint32_t *s32 = (const volatile uint32_t *)src;
+        uint32_t *d32 = (uint32_t *)p->payload;
+        for (uint32_t i = 0; i < (rxlen + 3) / 4; i++)
+            d32[i] = s32[i];
+    } else if (p != NULL) {
         uint32_t copied = 0;
         for (struct pbuf *q = p; q != NULL; q = q->next) {
             uint32_t chunk = (copied + q->len <= rxlen) ? q->len : rxlen - copied;
