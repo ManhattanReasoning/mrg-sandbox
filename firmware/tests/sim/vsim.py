@@ -184,6 +184,8 @@ class VSim:
             "eb_set_hang",
             "eb_push",
             "eb_stall_tx",
+            "eb_tx_gaps",
+            "eb_tx_broken",
         ):
             getattr(lib, name).argtypes = [ctypes.c_void_p]
         lib.eb_push.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
@@ -192,6 +194,8 @@ class VSim:
         lib.eb_cycles.restype = ctypes.c_uint64
         lib.eb_set_hang.argtypes = [ctypes.c_void_p, ctypes.c_int]
         lib.eb_stall_tx.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+        lib.eb_tx_gaps.restype = ctypes.c_uint64
+        lib.eb_tx_broken.restype = ctypes.c_uint64
         self.lib = lib
         cwd = os.getcwd()
         os.chdir(self.dir)  # $readmemh paths are relative
@@ -235,6 +239,17 @@ class VSim:
 
     def stall_tx(self, until_cycle):
         self.lib.eb_stall_tx(self.h, until_cycle)
+
+    @property
+    def tx_gaps(self):
+        """Byte slots with tx_valid low inside a frame (a real RMII PHY drops
+        TX_EN there, so the frame is cut short on the wire)."""
+        return self.lib.eb_tx_gaps(self.h)
+
+    @property
+    def tx_broken(self):
+        """Frames cut short by a gap: counted, never delivered to the host."""
+        return self.lib.eb_tx_broken(self.h)
 
 
 def run(sim, host, max_cycles=2_000_000, chunk=16, until=None, on_cycle=None):

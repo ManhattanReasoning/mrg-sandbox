@@ -31,7 +31,9 @@ Replies always go to UDP port 1234 of the sender, so a host uses one socket
 bound to port 1234 per board.
 
 - **One record per packet**, at most 255 writes and 255 reads (Etherbone's
-  8-bit counts). A probe (flags bit 0) must carry at least one padding
+  8-bit counts), and a record payload (write base + writes, base-return
+  address + reads) of at most 256 words: one write paired with reads takes
+  at most 253 of them. A probe (flags bit 0) must carry at least one padding
   word after the 8-byte header, or LiteEth sends no reply.
 - A read record's reply is a write record whose base address is the
   request's base-return address: use it as the request's tag.
@@ -133,11 +135,26 @@ bit against a LAN8720A model in `tests/unit/test_mdio.py`.
   ARP *reply* path is LiteEth's; the sim answers an ARP request in the
   middle of streaming every time, but on hardware the host must still send
   with `MSG_CONFIRM` (prototype finding).
-- **Missing reply on a record-size change** (prototype: the reply to the
-  190-word record after 62 x 255 was lost at 6+ in flight): not reproduced
-  in simulation, with or without the CDC, with clock drift and with a host
-  NIC's interrupt moderation modelled. Until it is understood on hardware,
-  the host sends equal-size records.
+- **Record larger than the record FIFO** (stock LiteEth): `RecordReceiver`
+  buffers a whole record's payload in a FIFO of `buffer_depth` + 1 words
+  before running it. A payload of 258 or more words (1 write + 255 reads)
+  never fits: the FIFO waits for a `last` that cannot enter, and Etherbone
+  stops answering until the FPGA is reloaded (seen on hardware, while ICMP
+  still answered). The RX FIFO now admits at most 3 + 256 words per request
+  and drops a larger one whole (`RX_MALFORMED`)
+  (`test_record_larger_than_the_record_fifo`).
+- **RMII inter-frame gap** (stock LiteEth): `LiteEthMACGap` defaults to 12
+  PHY-clock cycles, but `LiteEthPHYRMII` takes 4 cycles per byte at
+  100 Mbit/s, so frames queued back to back left 3 byte times apart instead
+  of 12, and the link partner dropped them. This was the prototype's
+  "missing reply on a record-size change". A reply that is ready before the
+  previous one has gone (a shorter or faster record behind longer ones,
+  3+ requests in flight) was lost 7-10 times in 10 on hardware, and never
+  in simulation, because the host model takes any frame. `set_rmii_tx_gap`
+  sets 48 cycles at 100 Mbit/s and 480 at 10
+  (`tests/unit/test_rmii_tx_gap.py`). No reply has been lost on hardware
+  since. The host could mix record sizes again; it still pads to equal
+  sizes, which costs little.
 
 ## Tests
 

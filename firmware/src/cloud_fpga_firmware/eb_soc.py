@@ -90,8 +90,18 @@ from .status import StatusBlock
 
 UDP_PORT = 1234
 ETHERBONE_MAGIC = 0x4E6F
-#: Largest UDP payload a 1500-byte MTU allows, in 32-bit words (1472 / 4).
-MAX_REQUEST_WORDS = 368
+#: Etherbone's record FIFO (RecordReceiver ``buffer_depth``), in words. It
+#: holds a whole record's payload (write base, writes, base-return address,
+#: read addresses) before any of it runs.
+RECORD_BUFFER_DEPTH = 256
+#: Largest request the RX FIFO admits, in 32-bit words: the 3 header words
+#: (Etherbone header, record header) plus a payload that fits the record
+#: FIFO. A larger record never fits there: the FIFO waits for a ``last`` that
+#: cannot enter, and Etherbone stops answering until the FPGA is reloaded
+#: (seen on hardware with 1 write + 255 reads, a 258-word payload; one
+#: such datagram from anyone on the LAN was enough). Such a request is
+#: dropped whole and counted in RX_MALFORMED instead.
+MAX_REQUEST_WORDS = 3 + RECORD_BUFFER_DEPTH
 #: Default RX FIFO depth in words (4 DP16KD at 2048 x 9 each).
 RX_FIFO_DEPTH = 2048
 #: Bus timeout (sys cycles, 1.3 ms at 50 MHz) for a user design that never acks.
@@ -446,14 +456,19 @@ class PlatformEtherbone(LiteXModule):
         self,
         udp,
         udp_port=UDP_PORT,
-        buffer_depth=256,
+        buffer_depth=RECORD_BUFFER_DEPTH,
         cd="sys",
         rx_fifo_depth=RX_FIFO_DEPTH,
+        rx_fifo_max_words=None,
     ):
         port = udp.crossbar.get_port(udp_port, dw=32, cd=cd)
+        if rx_fifo_max_words is None:
+            rx_fifo_max_words = 3 + buffer_depth  # the record must fit (see above)
         self.tx = tx = LiteEthEtherbonePacketTX(udp_port)
         self.rx = rx = LiteEthEtherbonePacketRX()
-        self.rxfifo = rxfifo = EtherboneRxFifo(rx_fifo_depth)
+        self.rxfifo = rxfifo = EtherboneRxFifo(
+            rx_fifo_depth, max_words=rx_fifo_max_words
+        )
         self.comb += [
             port.source.connect(rxfifo.sink),
             rxfifo.source.connect(rx.sink),
@@ -510,6 +525,8 @@ class EtherboneCore(LiteXModule):
         buffer_depth: Etherbone record buffers (<= 256; 256 lets one full
             255-read record in without stalling).
         rx_fifo_depth: EtherboneRxFifo words.
+        rx_fifo_max_words: largest request admitted (default: 3 + buffer_depth,
+            so every admitted record fits the record FIFO; simulations only).
         arp_keep: keep the ARP cache entry instead of clearing it every second.
         bus_timeout: PlatformBus timeout (sys cycles).
         etherbone_cd: create the ``etherbone`` clock domain (= sys).
@@ -530,6 +547,7 @@ class EtherboneCore(LiteXModule):
         mdio=None,
         buffer_depth=256,
         rx_fifo_depth=RX_FIFO_DEPTH,
+        rx_fifo_max_words=None,
         arp_keep=True,
         bus_timeout=BUS_TIMEOUT_CYCLES,
         etherbone_cd=True,
@@ -589,6 +607,11 @@ class EtherboneCore(LiteXModule):
             buffer_depth=buffer_depth,
             cd="etherbone",
             rx_fifo_depth=rx_fifo_depth,
+            **(
+                {}
+                if rx_fifo_max_words is None
+                else {"rx_fifo_max_words": rx_fifo_max_words}
+            ),
         )
 
         # MDIO.
@@ -647,6 +670,35 @@ class EtherboneCore(LiteXModule):
         self.comb += self.led_activity.eq(stretch != 0)
 
 
+#: Ethernet's inter-frame gap, 12 byte times, in RMII clock (50 MHz) cycles:
+#: a byte takes 4 cycles at 100 Mbit/s and 40 at 10 Mbit/s.
+RMII_TX_GAP_CYCLES_100 = 12 * 4
+RMII_TX_GAP_CYCLES_10 = 12 * 40
+
+
+def set_rmii_tx_gap(phy):
+    """Give LiteEthPHYRMII a real inter-frame gap; returns the cycle count.
+
+    LiteEthMACGap waits ``phy.tx_gap_cycles`` PHY-clock cycles after a frame,
+    or 12 when the PHY sets none (right for an 8-bit-per-cycle PHY). The RMII
+    PHY sets none, but takes 4 clock cycles per byte at 100 Mbit/s, so frames
+    queued back to back left with a 3-byte gap (about 17 bit times on the
+    wire, against 96). On hardware (phase-3 soak) the link partner dropped
+    exactly those frames: a reply that was ready before the previous one had
+    finished, i.e. a shorter or faster record behind longer ones with 3+
+    requests in flight (the eth-hw prototype's "missing reply when the record
+    size changes"), lost its reply 7-10 times in 10; with this gap, 0 in 80
+    bursts and 0 in 8311 packets of 70000-word FIFO reads. The simulations
+    could not see it: the host model takes any frame.
+    """
+    cycles = Signal(max=RMII_TX_GAP_CYCLES_10 + 1)
+    phy.comb += cycles.eq(
+        Mux(phy.tx.speed, RMII_TX_GAP_CYCLES_100, RMII_TX_GAP_CYCLES_10)
+    )
+    phy.tx_gap_cycles = cycles
+    return cycles
+
+
 class _RMIIPads:
     """The PHY's data pads without MDC/MDIO, so LiteEth adds no MDIO CSRs."""
 
@@ -672,6 +724,7 @@ class CloudFPGAEtherboneSoC(LiteXModule):
         self.ethphy = LiteEthPHYRMII(
             clock_pads=self.crg.eth_clocks, pads=_RMIIPads(eth), refclk_cd=None
         )
+        set_rmii_tx_gap(self.ethphy)
 
         self.user = UserDesignWrapper(solve_cycle_counter, gpio)
         self.core = core = EtherboneCore(

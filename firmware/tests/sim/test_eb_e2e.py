@@ -232,6 +232,43 @@ def test_record_size_change_gets_every_reply(sim, cdc, window, moderation):
     assert not h.unmatched
 
 
+@pytest.mark.parametrize("window", [3, 7])
+def test_fast_record_after_slow_ones_gets_its_reply(sim, window):
+    """Seen on hardware (phase-3 soak, board run): with 3+ requests in flight,
+    a record of fast reads (status block or identity ROM, 2 cycles a word)
+    right after records of user-region reads (through the WishboneCDC, ~10
+    cycles a word) ran (RECORDS counted it) but its reply never reached the
+    wire, about 9 times in 10."""
+    s = sim()
+    h = Host(window=window)
+    seq = STATUS_BASE + 4 * st.W_SEQ
+    for i in range(6):
+        h.add(
+            write_req(
+                0x100 + i, seq, [i], then_read=[user(WINDOW + k) for k in range(253)]
+            )
+        )
+    h.add(write_req(0x200, seq, [99], then_read=[STATUS_BASE] * 253))
+    h.add(write_req(0x201, seq, [98], then_read=[user(WINDOW)] * 10))
+    run(s, h, max_cycles=3_000_000)
+    assert s.tx_gaps == 0
+    _check(h, 8)
+
+
+@pytest.mark.parametrize("last", [190, 250])
+def test_shorter_record_after_longer_ones_gets_its_reply(sim, last):
+    """The prototype's finding 3, reproduced on hardware on this platform:
+    u255 x 20 then u190 at window 7 lost the last reply 10 times in 10, and
+    u250 8 in 10."""
+    s = sim()
+    h = Host(window=7)
+    for r in _frame_reqs([255] * 20 + [last]):
+        h.add(r)
+    run(s, h, max_cycles=3_000_000)
+    assert s.tx_gaps == 0
+    _check(h, 21)
+
+
 def test_mixed_record_sizes(sim):
     import random
 
@@ -303,6 +340,35 @@ def test_malformed_packets_are_dropped_and_counted(sim):
     got = _status_words(s, [st.W_RX_MALFORMED, st.W_RX_DROPS])
     assert got[st.W_RX_MALFORMED] == len(junk) + 1
     assert got[st.W_RX_DROPS] == 0
+
+
+@pytest.mark.parametrize("stock_limit", [False, True])
+def test_record_larger_than_the_record_fifo(sim, stock_limit):
+    """A record whose payload (write base + writes + base-return + reads) is
+    larger than Etherbone's 256-word record FIFO can never be buffered whole:
+    on hardware, 1 write + 255 reads (258 words) wedged Etherbone until the
+    FPGA was reloaded (257 still worked). The RX FIFO drops such a request as
+    malformed. ``stock_limit`` admits up to the old 368-word limit and shows
+    the wedge."""
+    kw = {"rx_fifo_max_words": 368} if stock_limit else {}
+    s = sim(**kw)
+    h = Host(window=1)
+    seq = STATUS_BASE + 4 * st.W_SEQ
+    h.add(write_req(0x10, seq, [1], then_read=[STATUS_BASE] * 253))  # 256: fits
+    run(s, h, max_cycles=400_000)
+    _check(h, 1)
+    h.raw_out.append(
+        h.udp_frame(eb_record(writes=(seq, [2]), reads=(0x11, [STATUS_BASE] * 255)))
+    )
+    h.add(read_req(0x12, [STATUS_BASE, seq]))
+    run(s, h, max_cycles=s.cycle + 600_000)
+    if stock_limit:
+        assert not h.all_done()  # wedged: the next request is never answered
+        return
+    assert h.done[-1].tag == 0x12
+    assert h.done[-1].reply.data == [st.STATUS_MAGIC, 1]  # the big one never ran
+    got = _status_words(s, [st.W_RX_MALFORMED])
+    assert got[st.W_RX_MALFORMED] == 1
 
 
 def test_overload_drops_whole_requests_never_framing(sim):

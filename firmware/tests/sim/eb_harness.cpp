@@ -31,6 +31,12 @@ struct Sim {
     std::deque<std::vector<uint8_t>> txq;  // frames the board sent
     int tx_phase = 0;
     uint64_t tx_stall_until = 0;  // hold tx_ready low until this eth cycle
+    // LiteEthPHYRMIITX takes a byte every 4th cycle and drives TX_EN from
+    // its converter: a byte slot with tx_valid low inside a frame drops
+    // TX_EN, so the frame on the wire is cut short and the link partner
+    // discards it (bad FCS). Such frames are counted and not delivered.
+    bool tx_gap = false;
+    uint64_t tx_gaps = 0, tx_broken = 0;
 #if VM_TRACE
     VerilatedVcdC* tfp = nullptr;
 #endif
@@ -83,7 +89,15 @@ static void step(Sim* s) {
         // Sample the TX handshake before the edge.
         if (t->tx_valid && t->tx_ready) {
             s->txbuf.push_back(t->tx_data);
-            if (t->tx_last) { s->txq.push_back(s->txbuf); s->txbuf.clear(); }
+            if (t->tx_last) {
+                if (s->tx_gap) s->tx_broken++;
+                else s->txq.push_back(s->txbuf);
+                s->txbuf.clear();
+                s->tx_gap = false;
+            }
+        } else if (t->tx_ready && !s->txbuf.empty()) {
+            s->tx_gap = true;  // underflow inside a frame
+            s->tx_gaps++;
         }
     }
     if (s->sys.next == n)  { s->sys.level ^= 1;  s->sys.next += s->sys.half; }
@@ -172,5 +186,7 @@ int eb_pop_tx(void* p, uint8_t* buf, int maxlen) {
 uint64_t eb_cycles(void* p) { return ((Sim*)p)->eth_cycles; }
 void eb_set_hang(void* p, int v) { ((Sim*)p)->top->hang = v; }
 void eb_stall_tx(void* p, uint64_t until) { ((Sim*)p)->tx_stall_until = until; }
+uint64_t eb_tx_gaps(void* p) { return ((Sim*)p)->tx_gaps; }
+uint64_t eb_tx_broken(void* p) { return ((Sim*)p)->tx_broken; }
 
 }
