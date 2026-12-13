@@ -64,13 +64,13 @@ def run_pipeline(
 ) -> BuildResult:
     """Run the full design → bitstream pipeline for a user design.
 
-    Executes all four stages in order (on the Etherbone platform,
-    ``MRG_PLATFORM=etherbone``, the header and firmware stages are recorded
-    as skipped: that platform has no CPU). Stops and raises on the first failure,
-    so the caller always knows exactly which stage broke. The input is an
-    Amaranth ``.py``, a plain Verilog ``.v``, or a ``.zip`` source bundle,
-    dispatched by ``design_path``'s extension; the top-level module is
-    auto-detected by the Wishbone-port convention.
+    Executes all four stages in order (on the Etherbone platform, the
+    default, the header and firmware stages are recorded as skipped: that
+    platform has no CPU; ``MRG_PLATFORM=cpu`` runs all four). Stops and
+    raises on the first failure, so the caller always knows exactly which
+    stage broke. The input is an Amaranth ``.py``, a plain Verilog ``.v``,
+    or a ``.zip`` source bundle, dispatched by ``design_path``'s extension;
+    the top-level module is auto-detected by the Wishbone-port convention.
 
     Every stage is recorded on the stage timeline (``timeline.py``) as it
     starts and ends, and the gateware stage's yosys / nextpnr / ecppack calls
@@ -160,7 +160,7 @@ def run_pipeline(
         logs[name] = ""
         return result
 
-    # MRG_PLATFORM (default cpu); a bad value fails here, before any stage.
+    # MRG_PLATFORM (default etherbone); a bad value fails here, before any stage.
     try:
         platform = build_platform()
     except ValueError as exc:

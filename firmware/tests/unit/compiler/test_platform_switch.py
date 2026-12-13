@@ -1,6 +1,7 @@
-"""MRG_PLATFORM: the pipeline on the Etherbone platform skips the header and
-firmware stages (kept on the timeline as "skipped") and builds the gateware
-without a ROM image; the CPU platform (the default) is unchanged."""
+"""MRG_PLATFORM: the pipeline on the Etherbone platform (the default) skips
+the header and firmware stages (kept on the timeline as "skipped") and builds
+the gateware without a ROM image; MRG_PLATFORM=cpu runs all four stages, as
+before."""
 
 import pytest
 
@@ -31,8 +32,19 @@ def calls(monkeypatch, tmp_path):
     return seen
 
 
-def test_cpu_is_the_default(calls, tmp_path, monkeypatch):
+def test_etherbone_is_the_default(calls, tmp_path, monkeypatch):
     monkeypatch.delenv("MRG_PLATFORM", raising=False)
+    run_pipeline(tmp_path / "design.v", tmp_path / "work")
+    assert set(calls) == {"export_design", "build_gateware"}
+    assert calls["build_gateware"][0][1] is None  # no ROM image
+
+
+def test_defaults_agree():
+    assert stages.DEFAULT_PLATFORM == memmap.DEFAULT_PLATFORM == "etherbone"
+
+
+def test_cpu_is_still_selectable(calls, tmp_path, monkeypatch):
+    monkeypatch.setenv("MRG_PLATFORM", "cpu")
     run_pipeline(tmp_path / "design.v", tmp_path / "work")
     assert set(calls) == {
         "export_design",
@@ -77,8 +89,9 @@ def test_unknown_platform_fails_before_any_stage(calls, tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "value,expected",
     [
-        (None, "cpu"),
-        ("", "cpu"),
+        (None, "etherbone"),
+        ("", "etherbone"),
+        ("  ", "etherbone"),
         ("cpu", "cpu"),
         ("etherbone", "etherbone"),
         (" Etherbone ", "etherbone"),

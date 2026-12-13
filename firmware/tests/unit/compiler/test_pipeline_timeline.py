@@ -21,7 +21,12 @@ from cloud_fpga_firmware.compiler.pipeline import TIMELINE_LOG_KEY, run_pipeline
 
 @pytest.fixture
 def stages(monkeypatch, tmp_path):
-    """Stub all four stages; returns the dict of (name -> recorded kwargs)."""
+    """Stub all four stages; returns the dict of (name -> recorded kwargs).
+
+    Runs the CPU platform, the one with all four stages; the Etherbone
+    default, which skips two of them, is test_platform_switch.py's.
+    """
+    monkeypatch.setenv("MRG_PLATFORM", "cpu")
     seen: dict[str, dict] = {}
 
     def _stub(name, result=None, raises=None, sleep=0.0):

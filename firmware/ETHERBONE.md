@@ -1,25 +1,28 @@
 # The Etherbone platform (no CPU)
 
-`MRG_PLATFORM=etherbone` builds the board's control plane without the
+The Etherbone platform is the default (`MRG_PLATFORM` unset, empty or
+`etherbone`). It builds the board's control plane without the
 VexRiscv CPU and its lwIP firmware: LiteEth's hardware UDP/IP stack answers
 Etherbone on UDP port 1234 and masters the same Wishbone bus the firmware
 used to. The user-design contract, `USER_BASE`, the GPIO pins, the
 read-only SPI flash ports (`spiflash_*`, through the same guard and read
 engine), the pin-level primitive check, the flash-time identity patch and
 the bitstream file name are unchanged.
-`MRG_PLATFORM=cpu` (the default) builds the CPU platform exactly as before.
+`MRG_PLATFORM=cpu` still builds the CPU platform exactly as before, for
+designs and tools that need it; it was the default until the Etherbone
+platform passed its hardware soak.
 
 The host agent translates the cloud's protocol v2 into Etherbone, so the SDK,
-the API and the orchestrator do not see the difference. Until it does, a
-board running this platform is reachable only by an Etherbone client.
+the API and the orchestrator do not see the difference. A host agent without
+Etherbone support cannot reach a board running this platform: only an
+Etherbone client can.
 
 ## Build
 
-    MRG_PLATFORM=etherbone python -m cloud_fpga_firmware.soc \
-        --user-design user_design.v --build-dir build
+    python -m cloud_fpga_firmware.soc --user-design user_design.v --build-dir build
 
-or through the compiler pipeline with `MRG_PLATFORM=etherbone` in its
-environment. There are no CSR headers and no firmware, so the pipeline
+or through the compiler pipeline or `firmware/build.py`, which build this
+platform unless `MRG_PLATFORM=cpu` is set. There are no CSR headers and no firmware, so the pipeline
 records `generate_headers` and `compile_firmware` as `skipped` on the stage
 timeline, `--headers-only` is a no-op and `--rom-init` is ignored. The
 result is `build/gateware/cloud_fpga_soc.bit`, carrying the identity

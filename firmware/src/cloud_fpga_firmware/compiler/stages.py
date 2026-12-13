@@ -60,22 +60,24 @@ _STAGE_MAX_MEMORY_MB = int(os.environ.get("BUILD_STAGE_MAX_MEMORY_MB", "8192"))
 SOLVE_CYCLE_COUNTER_ENV = "MRG_SOLVE_CYCLE_COUNTER"
 
 #: Env var choosing the board platform (cloud_fpga_firmware.memmap.PLATFORM):
-#: ``cpu`` (VexRiscv + lwIP firmware, the default) or ``etherbone`` (LiteEth
-#: hardware UDP/IP + Etherbone, no CPU and no firmware). Read here, not
-#: through memmap, to keep this module import-light; the subprocesses inherit
-#: it from the environment.
+#: ``etherbone`` (LiteEth hardware UDP/IP + Etherbone, no CPU and no
+#: firmware; the default) or ``cpu`` (VexRiscv + lwIP firmware). Read here,
+#: not through memmap, to keep this module import-light; the subprocesses
+#: inherit it from the environment. Keep the default equal to
+#: memmap.DEFAULT_PLATFORM (a test checks).
 PLATFORM_ENV = "MRG_PLATFORM"
 PLATFORMS = ("cpu", "etherbone")
+DEFAULT_PLATFORM = "etherbone"
 
 
 def build_platform(environ: "dict[str, str] | None" = None) -> str:
-    """The platform this build targets, from ``MRG_PLATFORM`` (default cpu).
+    """The platform this build targets, from ``MRG_PLATFORM`` (default etherbone).
 
     Raises ValueError on an unknown value rather than silently building the
     wrong platform.
     """
     env = os.environ if environ is None else environ
-    value = (env.get(PLATFORM_ENV) or "cpu").strip().lower()
+    value = (env.get(PLATFORM_ENV) or "").strip().lower() or DEFAULT_PLATFORM
     if value not in PLATFORMS:
         raise ValueError(
             f"{PLATFORM_ENV}={value!r}: expected one of {', '.join(PLATFORMS)}"

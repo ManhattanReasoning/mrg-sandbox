@@ -14,10 +14,15 @@ Steps:
   5. With --fpga-id N: patch board N's network identity into a copy of the
      bitstream (cloud_fpga_firmware.identity; needs ecpunpack/ecpbram/ecppack).
 
+On the Etherbone platform (the default; MRG_PLATFORM, HARDWARE.md "Platforms
+and transport") there is no CPU, so steps 2 and 3 are skipped and step 4
+builds eb_soc.py's SoC. MRG_PLATFORM=cpu runs all five.
+
 Usage:
     conda activate litex-ecp5      # or any env with LiteX-from-git
     python firmware/build.py [--design ../examples/sat_solver/design.py] \
         [--fpga-id 0]
+    MRG_PLATFORM=cpu python firmware/build.py ...   # the CPU platform
 
 Output:
     /tmp/cloud-fpga-build/gateware/cloud_fpga_soc.bit         (placeholder)
@@ -43,6 +48,7 @@ DEFAULT_DESIGN = os.path.join(
 
 def main():
     from cloud_fpga_firmware.export import export_user_design
+    from cloud_fpga_firmware.memmap import PLATFORM
     from cloud_fpga_firmware.soc import DEFAULT_BUILD_DIR, build_soc
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -73,11 +79,36 @@ def main():
             parser.error(str(e))
 
     build_dir = args.build_dir
-    sw_dir = os.path.join(FIRMWARE_DIR, "sw")
-    rom_bin = os.path.join(sw_dir, "firmware_rom.bin")
 
     # 1. User design -> user_design.v
     v_path = export_user_design(args.design, os.path.join(build_dir, "gateware"))
+    bit = os.path.join(build_dir, "gateware", "cloud_fpga_soc.bit")
+
+    if PLATFORM == "etherbone":
+        # No CPU: no headers, no firmware, no ROM image (eb_soc.py).
+        from cloud_fpga_firmware.eb_soc import build_eb_soc
+
+        print("[gateware] Etherbone platform (no CPU) ...")
+        build_eb_soc(v_path, build_dir)
+    else:
+        _build_cpu(v_path, build_dir, build_soc)
+    print(f"[done] {bit} (identity placeholder; patch before flashing)")
+
+    # 5. Optional: flash-time identity patch for one board.
+    if args.fpga_id is not None:
+        from cloud_fpga_firmware.identity import patch_bitstream
+
+        out = os.path.join(build_dir, "gateware",
+                           f"cloud_fpga_soc_board{args.fpga_id}.bit")
+        res = patch_bitstream(bit, args.fpga_id, out)
+        print(f"[identity] {out} (ip {res.board.ip_str}, "
+              f"mac {res.board.mac_str})")
+
+
+def _build_cpu(v_path, build_dir, build_soc):
+    """Steps 2-4 on the CPU platform (MRG_PLATFORM=cpu)."""
+    sw_dir = os.path.join(FIRMWARE_DIR, "sw")
+    rom_bin = os.path.join(sw_dir, "firmware_rom.bin")
 
     # 2. CSR headers + LiteX libraries (no gateware yet).
     print("[headers] generating CSR headers and LiteX libraries ...")
@@ -95,18 +126,6 @@ def main():
 
     # 4. Gateware with firmware in ROM.
     build_soc(v_path, build_dir=build_dir, rom_init_bin=rom_bin)
-    bit = os.path.join(build_dir, "gateware", "cloud_fpga_soc.bit")
-    print(f"[done] {bit} (identity placeholder; patch before flashing)")
-
-    # 5. Optional: flash-time identity patch for one board.
-    if args.fpga_id is not None:
-        from cloud_fpga_firmware.identity import patch_bitstream
-
-        out = os.path.join(build_dir, "gateware",
-                           f"cloud_fpga_soc_board{args.fpga_id}.bit")
-        res = patch_bitstream(bit, args.fpga_id, out)
-        print(f"[identity] {out} (ip {res.board.ip_str}, "
-              f"mac {res.board.mac_str})")
 
 
 if __name__ == "__main__":
