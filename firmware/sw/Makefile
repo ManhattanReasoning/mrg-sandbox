@@ -26,7 +26,10 @@ LWIP_SRC := lwip/src
 # that might be in the lwIP tree.
 # ---------------------------------------------------------------------------
 CFLAGS  := $(CPUFLAGS)
-CFLAGS  += -Os -ffunction-sections -fdata-sections
+# -O2, not -Os: the bridge is CPU bound while streaming frames (bus reads,
+# lwIP, TX copies), and -O2 gave ~13% more frame throughput for ~6 KB more
+# ROM (about 46 KB of the 64 KB ROM in use).
+CFLAGS  += -O2 -ffunction-sections -fdata-sections
 CFLAGS  += -I$(BUILD_DIR)/software/include      # generated/csr.h, generated/mem.h
 CFLAGS  += -I$(LITEX_SWDIR)/include             # libbase headers, system.h
 CFLAGS  += -I$(LITEX_SWDIR)                     # libliteeth (only for inet.h macros)
