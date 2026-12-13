@@ -292,3 +292,30 @@ def test_soc_instantiates_guard_and_usrmclk():
 
     soc, usr = build(NO_SPIFLASH)
     assert usr == [] and not hasattr(soc.user, "flashguard")
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        SpiflashSpec(enabled=True, has_blocked=True),
+        SpiflashSpec(reader=True),
+        NO_SPIFLASH,
+    ],
+    ids=["pins", "reader", "none"],
+)
+def test_etherbone_soc_wires_the_flash_like_the_cpu_soc(spec):
+    """MRG_PLATFORM=etherbone reaches the flash the same way: only through
+    the guard (and the read engine), with one USRMCLK, and only when asked."""
+    pytest.importorskip("litex")
+    pytest.importorskip("liteeth")
+    from migen.fhdl.specials import Instance
+
+    from cloud_fpga_firmware.eb_soc import CloudFPGAEtherboneSoC
+    from cloud_fpga_firmware.platform import ECP5EvalPlatform
+
+    soc = CloudFPGAEtherboneSoC(ECP5EvalPlatform(), spiflash=spec)
+    frag = soc.get_fragment()
+    usr = [s for s in frag.specials if isinstance(s, Instance) and s.of == "USRMCLK"]
+    assert len(usr) == (1 if spec.uses_flash else 0)
+    assert hasattr(soc.user, "flashguard") == spec.uses_flash
+    assert hasattr(soc.user, "flashreader") == spec.reader

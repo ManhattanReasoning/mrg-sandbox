@@ -53,6 +53,9 @@ class WishboneCDC(Module):
         dat_r = Signal(len(sys_bus.dat_r))
 
         busy = Signal()
+        # High while a transaction is outstanding (cd_sys). The Etherbone
+        # platform's bus reads it to tell a stuck user design from a slow one.
+        self.busy = busy
 
         # cd_sys side: accept one transaction, wait for the response. The
         # ~sys_bus.ack term blanks the cycle in which we ack the SoC bus, so

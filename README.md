@@ -15,7 +15,7 @@ Docker is enough; the SDK pulls this image and runs the toolchain inside it.
 
 | Tree | Package | What it is |
 | --- | --- | --- |
-| `firmware/` | `cloud-fpga-firmware` | LiteX SoC (VexRiscv + LiteEth + Wishbone) for the ECP5 nodes, bare-metal ROM, Amaranth export |
+| `firmware/` | `cloud-fpga-firmware` | LiteX SoC for the ECP5 nodes (VexRiscv + LiteEth + Wishbone, or CPU-free Etherbone with `MRG_PLATFORM=etherbone`), bare-metal ROM, Amaranth export |
 | `sandbox/` | `mrg_build` (image-local) | synth / place-and-route report tool agents call inside the image |
 | `sandbox/Dockerfile` | — | the image: oss-cad-suite (yosys, nextpnr-ecp5, ecppack) + LiteX + firmware + SDK |
 

@@ -40,8 +40,12 @@ STARTED = "started"
 FINISHED = "finished"
 FAILED = "failed"
 TIMED_OUT = "timed_out"
+#: A stage the build did not need (on the Etherbone platform there is no
+#: firmware, so no headers or firmware compile). Recorded on its own, with
+#: no ``started``, so the timeline still lists every stage.
+SKIPPED = "skipped"
 
-_TERMINAL = frozenset({FINISHED, FAILED, TIMED_OUT})
+_TERMINAL = frozenset({FINISHED, FAILED, TIMED_OUT, SKIPPED})
 
 
 @dataclass(frozen=True)
@@ -188,6 +192,16 @@ def render(events: list[StageEvent], now: float | None = None) -> str:
     name_width = max(name_width, 16)
     for span in _spans(events):
         name = _display_name(span.stage)
+        if span.outcome == SKIPPED and span.started_at is None:
+            at_s = _fmt_offset(span.ended_at - origin)  # type: ignore[operator]
+            line = (
+                f"  {name:<{name_width}}  {at_s:>10} -> {at_s:>10}  "
+                f"{_fmt_duration(0):>9}  skipped"
+            )
+            if span.details:
+                line += "  [" + "; ".join(span.details) + "]"
+            lines.append(line)
+            continue
         if span.started_at is None:
             start_s = "?"
         else:
@@ -197,7 +211,8 @@ def render(events: list[StageEvent], now: float | None = None) -> str:
             dur = span.ended_at - (
                 span.started_at if span.started_at is not None else origin
             )
-            status = {FINISHED: "ok", FAILED: "FAILED", TIMED_OUT: "TIMED OUT"}[
+            status = {FINISHED: "ok", FAILED: "FAILED", TIMED_OUT: "TIMED OUT",
+                      SKIPPED: "skipped"}[
                 span.outcome
             ]  # type: ignore[index]
         elif span.started_at is not None:
