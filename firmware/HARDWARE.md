@@ -84,6 +84,81 @@ Not exposed: J40 (the LAN8720 wiring above plus the rest of that header),
 the Raspberry Pi socket JP8 (shares four pins with JTAG through R38-R41),
 the PMOD header J31 (not fitted, BOM item 54).
 
+## SPI flash (read-only, `spiflash_*` ports)
+
+The board's SPI configuration flash (Macronix MX25L12835F family, JEDEC id
+C2 20 18, 16 MB, bank 8 at 3.3 V) is free for user data: boards are
+configured over JTAG and never boot from it. Its contents outlive the
+design that wrote them and are shared by everyone who uses the board, so a
+user design can only **read** it. Contract: `src/cloud_fpga_firmware/spiflash.py`;
+gateware: `flashguard.py`; example: `examples/spiflash_read/design.v`.
+
+| Flash signal | Ball | How the SoC drives it |
+|---|---|---|
+| SCK | MCLK (dedicated configuration pin) | `USRMCLK` primitive, owned by the SoC |
+| CS# | R2 | output from the guard |
+| DQ0 / SI | W2 | bidirectional, guard-controlled |
+| DQ1 / SO | V2 | bidirectional, guard-controlled |
+| DQ2 / WP# | Y2 | bidirectional, guard-controlled |
+| DQ3 / HOLD# | W1 | bidirectional, guard-controlled |
+
+All five balls are LVCMOS33 with the FPGA pull-up on. A design opts in with
+these top-level ports, all in the user clock domain:
+
+```verilog
+output       spiflash_cs_n,     // chip select, active low
+output       spiflash_sck,      // serial clock (SPI mode 0 or 3)
+output [3:0] spiflash_dq_o,     // DQ0..DQ3 to drive
+output [3:0] spiflash_dq_oe,    // 1 = drive DQn
+input  [3:0] spiflash_dq_i,     // DQ0..DQ3 as seen on the pads
+input        spiflash_blocked   // optional: the guard refused the command
+```
+
+Between those ports and the pads sits `SpiFlashGuard`, which the design
+cannot bypass:
+
+- It watches the first eight rising SCK edges of every transaction (the
+  command byte, on DQ0). During them it drives DQ0 itself from
+  `spiflash_dq_o[0]`, keeps DQ0 steady across each edge, and drives DQ1..DQ3
+  high, so the flash sees exactly the byte the guard sees.
+- Only these commands get their eighth edge: 03 READ, 0B FAST_READ,
+  3B DREAD, 6B QREAD, BB 2READ, EB 4READ, 9F RDID, 05 RDSR, 5A RDSFDP,
+  AB RES, 66 RSTEN, 99 RST. For any other byte the guard raises CS# instead;
+  the flash discards the seven bits it got. CS# stays high and
+  `spiflash_blocked` stays 1 until the design raises `spiflash_cs_n`.
+  (Plain 03 READ has a lower maximum SCK than the fast reads on this flash
+  family; use 0B or a dual/quad read at high SCK rates.)
+- After an allowed command the design drives every line as it likes until
+  it raises CS#. Writes are impossible: every program, erase or register
+  write needs write-enable (06) first, and 06 never gets through.
+- SCK does not change in the same cycle as CS#.
+
+Not available: 0x35 (on this part it enters QPI mode, where commands use
+four lines), continuous-read/XIP mode (a transaction must start with a
+command), and the quad reads 6B/EB unless the flash's non-volatile QE bit
+has been set out of band (users cannot set it: that is a status write).
+
+Timing: the guard registers the outputs and `spiflash_dq_i` once each. The
+pads follow the design's outputs one clock later; `spiflash_dq_i` shows the
+pads one clock later again. Say the design's `spiflash_sck` register goes
+low at clock edge E: the pad falls at E + 1, the flash puts out its next bit
+within its clock-to-output delay (8 ns max), and the guard's input register
+takes it at E + 2 if that delay plus the I/O delays fit in one user clock
+period, else at E + 3. So a design register that samples `spiflash_dq_i` at
+edge E + 3 gets the bit when the period allows it, and one that samples at
+E + 4 gets it in any case; the example design does the latter, with SCK =
+clock / 4. SCK can be at most the user clock / 2. (Simulated, see
+`tests/unit/test_spiflash_example.py`; not yet measured on hardware.)
+
+The build refuses, in both export paths and again in the SoC stage, any
+design that instantiates `USRMCLK`, an I/O buffer (`TRELLIS_IO`, `BB`, `OB`,
+...), I/O logic, JTAG, SerDes or global set/reset primitives, or carries a
+`LOC` attribute: user designs reach pins only through their contract ports
+(`src/cloud_fpga_firmware/primitives.py` has the allowlist). For bitstreams
+not built by this pipeline, `python -m cloud_fpga_firmware.flashcheck
+BITSTREAM` reports whether the bitstream drives the flash clock (USRMCLK) at
+all; without it the flash cannot receive any command.
+
 ## Network addresses
 
 | Device | IP | MAC |

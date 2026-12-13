@@ -99,12 +99,21 @@ def export_soc(
 
     from cloud_fpga_firmware.gpio import read_gpio_spec
     from cloud_fpga_firmware.platform import ECP5EvalPlatform
+    from cloud_fpga_firmware.primitives import check_user_design
     from cloud_fpga_firmware.soc import CloudFPGASoC
+    from cloud_fpga_firmware.spiflash import read_spiflash_spec
 
+    check_user_design(verilog)
     platform = ECP5EvalPlatform()
     platform.add_source(str(verilog))
-    # The design's GPIO ports get their pads, as in the silicon build.
-    soc = CloudFPGASoC(platform, rom_init=None, gpio=read_gpio_spec(verilog))
+    # The design's GPIO and spiflash ports get their pads, as in the
+    # silicon build.
+    soc = CloudFPGASoC(
+        platform,
+        rom_init=None,
+        gpio=read_gpio_spec(verilog),
+        spiflash=read_spiflash_spec(verilog),
+    )
     out = work / "soc"
     Builder(
         soc, output_dir=str(out), compile_gateware=True, compile_software=False

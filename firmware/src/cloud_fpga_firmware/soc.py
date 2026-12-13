@@ -12,7 +12,9 @@ Wishbone B4 slave contract:
     output        wb_ack        (registered, 1 cycle after cyc & stb)
 
 and, optionally, the user GPIO ports gpio_i / gpio_o / gpio_oe that reach
-the board's free header pins (gpio.py has the contract and the pin map).
+the board's free header pins (gpio.py has the contract and the pin map),
+and the spiflash_* ports that read the SPI configuration flash through the
+platform's read-only guard (spiflash.py, flashguard.py).
 
 It is mapped at USER_BASE (0x90000000, 2 KB) and reached at runtime
 through the generic Wishbone-bridge firmware (firmware/sw/) speaking the
@@ -39,11 +41,19 @@ from litex.soc.integration.common import get_mem_data
 from litex.soc.integration.soc import SoCRegion
 from litex.soc.integration.soc_core import SoCCore
 from litex.soc.interconnect import wishbone
-from migen import ClockSignal, Instance, Module, ResetSignal, Signal
+from migen import (
+    ClockDomainsRenamer,
+    ClockSignal,
+    Instance,
+    Module,
+    ResetSignal,
+    Signal,
+)
 from migen.fhdl.specials import Tristate
 from migen.genlib.cdc import MultiReg
 
 from .crg import CRG
+from .flashguard import SpiFlashGuard
 from .gpio import NO_GPIO, read_gpio_spec
 from .identity import load_placeholder
 from .memmap import (
@@ -56,8 +66,10 @@ from .memmap import (
     USER_BASE,
     USER_SIZE,
 )
-from .platform import ECP5EvalPlatform, gpio_io
+from .platform import ECP5EvalPlatform, gpio_io, spiflash_io
+from .primitives import check_user_design
 from .solve_counter import SolveCycleCounter
+from .spiflash import NO_SPIFLASH, read_spiflash_spec
 from .wb_cdc import WishboneCDC
 
 DEFAULT_BUILD_DIR = "/tmp/cloud-fpga-build"
@@ -81,9 +93,14 @@ class UserDesignWrapper(Module):
     ``gpio`` (a gpio.GpioSpec) says which GPIO ports user_design has; their
     cd_user-side signals are ``gpio_o``/``gpio_oe`` (from the design) and
     ``gpio_i`` (to it), wired to the pads by the SoC.
+
+    ``spiflash`` (a spiflash.SpiflashSpec): with it enabled, user_design's
+    spiflash_* ports go to ``self.flashguard`` (a SpiFlashGuard in cd_user),
+    whose pad side the SoC wires to the flash. The design never reaches the
+    flash pins any other way.
     """
 
-    def __init__(self, solve_cycle_counter=None, gpio=NO_GPIO):
+    def __init__(self, solve_cycle_counter=None, gpio=NO_GPIO, spiflash=NO_SPIFLASH):
         if solve_cycle_counter is None:
             solve_cycle_counter = SOLVE_CYCLE_COUNTER
         self.bus = wishbone.Interface(data_width=32, adr_width=9)
@@ -109,6 +126,21 @@ class UserDesignWrapper(Module):
             if gpio.has_input:
                 gpio_ports.update(i_gpio_i=self.gpio_i)
 
+        self.spiflash = spiflash
+        flash_ports = {}
+        if spiflash.enabled:
+            guard = ClockDomainsRenamer("user")(SpiFlashGuard())
+            self.submodules.flashguard = guard
+            flash_ports.update(
+                o_spiflash_cs_n=guard.cs_n,
+                o_spiflash_sck=guard.sck,
+                o_spiflash_dq_o=guard.dq_o,
+                o_spiflash_dq_oe=guard.dq_oe,
+                i_spiflash_dq_i=guard.dq_i,
+            )
+            if spiflash.has_blocked:
+                flash_ports.update(i_spiflash_blocked=guard.blocked)
+
         self.specials += Instance(
             "user_design",
             i_clk=ClockSignal("user"),
@@ -122,11 +154,19 @@ class UserDesignWrapper(Module):
             o_wb_dat_r=entry_bus.dat_r,
             o_wb_ack=entry_bus.ack,
             **gpio_ports,
+            **flash_ports,
         )
 
 
 class CloudFPGASoC(SoCCore):
-    def __init__(self, platform, rom_init=None, solve_cycle_counter=None, gpio=NO_GPIO):
+    def __init__(
+        self,
+        platform,
+        rom_init=None,
+        solve_cycle_counter=None,
+        gpio=NO_GPIO,
+        spiflash=NO_SPIFLASH,
+    ):
         SoCCore.__init__(
             self,
             platform,
@@ -174,13 +214,14 @@ class CloudFPGASoC(SoCCore):
 
         # User design region. The name "user" generates USER_BASE in
         # generated/mem.h, which the Wishbone-bridge firmware uses.
-        self.submodules.user = UserDesignWrapper(solve_cycle_counter, gpio)
+        self.submodules.user = UserDesignWrapper(solve_cycle_counter, gpio, spiflash)
         self.bus.add_slave(
             "user",
             self.user.bus,
             SoCRegion(origin=USER_BASE, size=USER_SIZE, cached=False),
         )
         self._add_user_gpio(platform, gpio)
+        self._add_user_spiflash(platform, spiflash)
 
         # Network identity ROM (read-only, one DP16KD). Built with the fixed
         # random placeholder; the lab host swaps in the board's identity at
@@ -240,6 +281,30 @@ class CloudFPGASoC(SoCCore):
                 self.comb += raw_i[n].eq(pad)
         self.specials += MultiReg(raw_i, self.user.gpio_i, "user")
 
+    def _add_user_spiflash(self, platform, spiflash):
+        """Wire the SpiFlashGuard's pad side to the SPI configuration flash.
+
+        CS is a plain output; DQ0..DQ3 are bidirectional buffers whose output
+        enables the guard owns; the clock goes to the dedicated MCLK pin
+        through USRMCLK (USRMCLKTS = 0: always driven). The guard's pad-side
+        signals are registers in cd_user, and spiflash_dq_i is registered
+        once more inside the guard (the flash's data is synchronous to the
+        clock the guard sends it, so no synchroniser is needed).
+        """
+        if not spiflash.enabled:
+            return
+        guard = self.user.flashguard
+        platform.add_extension(spiflash_io())
+        pads = platform.request("user_spiflash")
+        self.comb += pads.cs_n.eq(guard.pad_cs_n)
+        for n in range(4):
+            self.specials += Tristate(
+                pads.dq[n], guard.pad_dq_o[n], guard.pad_dq_oe[n], guard.pad_dq_i[n]
+            )
+        self.specials += Instance(
+            "USRMCLK", i_USRMCLKI=guard.pad_sck, i_USRMCLKTS=0
+        )
+
 
 def build_soc(
     user_design_v,
@@ -264,9 +329,17 @@ def build_soc(
     if rom_init_bin is not None:
         rom_init = get_mem_data(rom_init_bin, data_width=32, endianness="little")
 
+    # The authoritative check: this stage runs no user code, unlike the
+    # export of an Amaranth design (primitives.py).
+    check_user_design(user_design_v)
     platform = ECP5EvalPlatform()
     platform.add_source(user_design_v)
-    soc = CloudFPGASoC(platform, rom_init=rom_init, gpio=read_gpio_spec(user_design_v))
+    soc = CloudFPGASoC(
+        platform,
+        rom_init=rom_init,
+        gpio=read_gpio_spec(user_design_v),
+        spiflash=read_spiflash_spec(user_design_v),
+    )
     # LiteX's trellis flow emits no clock constraint (no LPF FREQUENCY, no
     # --freq), so nextpnr would optimize against its built-in 12 MHz default.
     # With the split domains a single global --freq would be wrong in both
