@@ -97,6 +97,25 @@ _MODULE = re.compile(r"^module \\?(\S+)$")
 _CELL = re.compile(r"^\s*cell \\?(\S+) (\S+)$")
 _ATTR = re.compile(r"^\s*attribute \\(\S+) ")
 _WIRE = re.compile(r"^\s*wire (?:.* )?(\S+)$")
+_INTERNED = re.compile(r"\$pub@\d")
+
+
+def _rtlil_readable_flag() -> str:
+    """``-readable`` if this yosys's write_rtlil knows it, else ``""``.
+
+    Yosys 0.71 started writing interned ids ($pub@N) by default; older
+    releases write plain names and refuse the unknown option.
+    """
+    try:
+        out = subprocess.run(
+            ["yosys", "-h", "write_rtlil"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+    return "-readable" if "-readable" in out else ""
 
 
 def scan_rtlil(rtlil: str) -> tuple[dict, list, list]:
@@ -105,7 +124,16 @@ def scan_rtlil(rtlil: str) -> tuple[dict, list, list]:
     modules: {name: {attribute names}}; cells: [(module, type, name)];
     located: [(module, kind, name)] of cells and wires with a FORBIDDEN_ATTRS
     attribute.
+
+    Expects plain names (``\\USRMCLK``). Yosys 0.71+ writes interned ids
+    (``$pub@N``) unless asked for ``-readable``; such a dump is refused
+    rather than scanned, since its cells would all look like ``$`` cells.
     """
+    if _INTERNED.search(rtlil):
+        raise PrimitiveError(
+            "cannot check the design: yosys wrote interned names ($pub@N); "
+            "write_rtlil needs -readable"
+        )
     modules: dict = {}
     cells: list = []
     located: list = []
@@ -182,7 +210,7 @@ def check_user_design(verilog_paths) -> None:
         with open(script, "w") as f:
             for path in verilog_paths:
                 f.write(f'read_verilog "{os.path.abspath(path)}"\n')
-            f.write(f'write_rtlil "{il_path}"\n')
+            f.write(f'write_rtlil {_rtlil_readable_flag()} "{il_path}"\n')
         subprocess.run(["yosys", "-q", "-s", script], check=True)
         with open(il_path) as f:
             check_rtlil(f.read())

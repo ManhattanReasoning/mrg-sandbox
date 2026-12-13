@@ -16,6 +16,7 @@ from cloud_fpga_firmware.primitives import (
     ALLOWED_PRIMITIVES,
     REFUSED_PRIMITIVES,
     PrimitiveError,
+    check_rtlil,
     check_user_design,
 )
 
@@ -151,6 +152,19 @@ def test_allowed_fabric_primitives_pass(tmp_path):
     """
     extra = "module sub(input c); reg r; always @(posedge c) r <= ~r; endmodule"
     check_user_design(_design(tmp_path, body, extra))
+
+
+def test_interned_rtlil_is_refused():
+    """Yosys 0.71+ writes cells as `cell $pub@2 $pub@1` unless -readable;
+    a dump like that must fail the check, not pass as all-internal cells."""
+    rtlil = (
+        "module \\top\n"
+        "  cell $pub@1058 $pub@1057  # \\USRMCLK  # \\u\n"
+        "  end\n"
+        "end\n"
+    )
+    with pytest.raises(PrimitiveError, match="interned"):
+        check_rtlil(rtlil)
 
 
 def test_allowlist_and_refused_are_disjoint():
