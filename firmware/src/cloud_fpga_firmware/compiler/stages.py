@@ -59,6 +59,29 @@ _STAGE_MAX_MEMORY_MB = int(os.environ.get("BUILD_STAGE_MAX_MEMORY_MB", "8192"))
 #: (cloud_fpga_firmware.memmap.SOLVE_CYCLE_COUNTER). Off when unset.
 SOLVE_CYCLE_COUNTER_ENV = "MRG_SOLVE_CYCLE_COUNTER"
 
+#: Env var choosing the board platform (cloud_fpga_firmware.memmap.PLATFORM):
+#: ``cpu`` (VexRiscv + lwIP firmware, the default) or ``etherbone`` (LiteEth
+#: hardware UDP/IP + Etherbone, no CPU and no firmware). Read here, not
+#: through memmap, to keep this module import-light; the subprocesses inherit
+#: it from the environment.
+PLATFORM_ENV = "MRG_PLATFORM"
+PLATFORMS = ("cpu", "etherbone")
+
+
+def build_platform(environ: "dict[str, str] | None" = None) -> str:
+    """The platform this build targets, from ``MRG_PLATFORM`` (default cpu).
+
+    Raises ValueError on an unknown value rather than silently building the
+    wrong platform.
+    """
+    env = os.environ if environ is None else environ
+    value = (env.get(PLATFORM_ENV) or "cpu").strip().lower()
+    if value not in PLATFORMS:
+        raise ValueError(
+            f"{PLATFORM_ENV}={value!r}: expected one of {', '.join(PLATFORMS)}"
+        )
+    return value
+
 
 def _clk_env(
     sys_clk_freq: int | None,
@@ -319,7 +342,7 @@ def pnr_report_path(build_dir: Path) -> Path | None:
 
 def build_gateware(
     user_verilog: Path,
-    rom_bin: Path,
+    rom_bin: Path | None,
     build_dir: Path,
     sys_clk_freq: int | None = None,
     timing_target_mhz: float | None = None,
@@ -338,7 +361,8 @@ def build_gateware(
 
     Args:
         user_verilog: Path to user_design.v from export_design.
-        rom_bin: Path to firmware_rom.bin from compile_firmware.
+        rom_bin: Path to firmware_rom.bin from compile_firmware; None on the
+            Etherbone platform, which has no firmware.
         build_dir: Scratch build directory; the .bit lands in build_dir/gateware.
         sys_clk_freq: Optional compute-clock override (Hz); see _clk_env. This
             sets the PLL output the SoC runs at.
@@ -395,19 +419,19 @@ def build_gateware(
             nextpnr_seed,
             nextpnr_placer,
         )
+    cmd = [
+        _BUILD_PYTHON,
+        "-m",
+        "cloud_fpga_firmware.soc",
+        "--user-design",
+        str(user_verilog),
+    ]
+    if rom_bin is not None:
+        cmd += ["--rom-init", str(rom_bin)]
+    cmd += ["--build-dir", str(build_dir)]
     result = _run(
         "build_gateware",
-        [
-            _BUILD_PYTHON,
-            "-m",
-            "cloud_fpga_firmware.soc",
-            "--user-design",
-            str(user_verilog),
-            "--rom-init",
-            str(rom_bin),
-            "--build-dir",
-            str(build_dir),
-        ],
+        cmd,
         cwd=build_dir,
         timeout=budget,
         max_memory_mb=_GATEWARE_MAX_MEMORY_MB,

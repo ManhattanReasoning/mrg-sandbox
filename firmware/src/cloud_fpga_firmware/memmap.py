@@ -22,6 +22,10 @@ IDENTITY_BASE = 0xA0000000
 IDENTITY_SIZE = 0x800  # 2 KB = 512 x 32-bit words = exactly one DP16KD
 IDENTITY_WORDS = IDENTITY_SIZE // 4
 
+# Status block of the Etherbone platform (status.py): 16 words.
+STATUS_BASE = 0xC0000000
+STATUS_SIZE = 0x40
+
 MAC_BASE = 0xB0000000
 MAC_SIZE = 0x2000  # LiteEth RX SRAM at +0x0000, TX SRAM at +0x1000
 
@@ -66,3 +70,25 @@ SOLVE_CYCLE_COUNTER = os.environ.get("MRG_SOLVE_CYCLE_COUNTER", "").strip().lowe
     "yes",
     "on",
 )
+
+# Which platform the SoC is built as (MRG_PLATFORM):
+#   "cpu"        VexRiscv + LiteEth MAC + the lwIP Wishbone-bridge firmware
+#                (soc.py); TCP on port 1234. The default.
+#   "etherbone"  no CPU: LiteEth hardware UDP/IP + Etherbone on UDP port 1234
+#                (eb_soc.py). No firmware, so the build skips the header and
+#                firmware stages. The host agent speaks Etherbone to it.
+PLATFORMS = ("cpu", "etherbone")
+
+
+def platform_from_env(environ=None) -> str:
+    """MRG_PLATFORM, validated; "cpu" when unset or empty."""
+    value = (environ if environ is not None else os.environ).get("MRG_PLATFORM", "")
+    value = value.strip().lower() or "cpu"
+    if value not in PLATFORMS:
+        raise ValueError(
+            f"MRG_PLATFORM={value!r}: expected one of {', '.join(PLATFORMS)}"
+        )
+    return value
+
+
+PLATFORM = platform_from_env()

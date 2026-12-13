@@ -8,10 +8,11 @@ from pathlib import Path
 
 from . import timeline as tl
 from .clock_variants import design_clock_hz
-from .errors import BuildError, BuildTimeoutError
+from .errors import BuildError, BuildTimeoutError, SoCBuildError
 from .identity import detect_identity
 from .stages import (
     build_gateware,
+    build_platform,
     compile_firmware,
     export_design,
     generate_headers,
@@ -63,7 +64,9 @@ def run_pipeline(
 ) -> BuildResult:
     """Run the full design → bitstream pipeline for a user design.
 
-    Executes all four stages in order. Stops and raises on the first failure,
+    Executes all four stages in order (on the Etherbone platform,
+    ``MRG_PLATFORM=etherbone``, the header and firmware stages are recorded
+    as skipped: that platform has no CPU). Stops and raises on the first failure,
     so the caller always knows exactly which stage broke. The input is an
     Amaranth ``.py``, a plain Verilog ``.v``, or a ``.zip`` source bundle,
     dispatched by ``design_path``'s extension; the top-level module is
@@ -157,16 +160,31 @@ def run_pipeline(
         logs[name] = ""
         return result
 
+    # MRG_PLATFORM (default cpu); a bad value fails here, before any stage.
+    try:
+        platform = build_platform()
+    except ValueError as exc:
+        raise SoCBuildError(stage="platform", message=str(exc)) from exc
+
     user_verilog = run_stage("export_design", export_design, design_path, work_dir, top)
-    run_stage(
-        "generate_headers",
-        generate_headers,
-        user_verilog,
-        work_dir,
-        sys_clk_freq,
-        solve_cycle_counter=solve_cycle_counter,
-    )
-    rom_bin = run_stage("compile_firmware", compile_firmware, work_dir, fpga_id)
+    rom_bin: Path | None
+    if platform == "etherbone":
+        # No CPU, so no CSR headers and no firmware: both stages stay on
+        # the timeline, marked skipped, and the gateware has no ROM image.
+        for name in ("generate_headers", "compile_firmware"):
+            _record(name, tl.SKIPPED, detail="etherbone platform: no firmware")
+            logs[name] = ""
+        rom_bin = None
+    else:
+        run_stage(
+            "generate_headers",
+            generate_headers,
+            user_verilog,
+            work_dir,
+            sys_clk_freq,
+            solve_cycle_counter=solve_cycle_counter,
+        )
+        rom_bin = run_stage("compile_firmware", compile_firmware, work_dir, fpga_id)
     bitstream = run_stage(
         "build_gateware",
         build_gateware,

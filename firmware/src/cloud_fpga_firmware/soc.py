@@ -29,6 +29,10 @@ Opt-in: MRG_SOLVE_CYCLE_COUNTER=1 in the environment builds the SoC with the
 FPSAT solve-cycle counter (solve_counter.py; FPSAT register map v1 sections
 3.8 and 9), which answers words 10-11 of the user region itself. Unset (the
 default), all 512 words are forwarded to user_design unchanged.
+
+MRG_PLATFORM=etherbone builds the CPU-free platform instead (eb_soc.py:
+LiteEth hardware UDP/IP + Etherbone, same user-design contract and
+USER_BASE); --headers-only is then a no-op and --rom-init is ignored.
 """
 
 import argparse
@@ -423,9 +427,24 @@ def main():
     parser.add_argument(
         "--headers-only",
         action="store_true",
-        help="generate CSR headers and libraries, skip gateware",
+        help="generate CSR headers and libraries, skip gateware "
+        "(a no-op with MRG_PLATFORM=etherbone)",
     )
     args = parser.parse_args()
+
+    from .memmap import PLATFORM
+
+    if PLATFORM == "etherbone":
+        # No CPU: nothing to generate headers for, and no ROM to fill.
+        if args.headers_only:
+            print("MRG_PLATFORM=etherbone: no CPU, no headers to generate")
+            return
+        if args.rom_init:
+            print("MRG_PLATFORM=etherbone: no CPU, ignoring --rom-init")
+        from .eb_soc import build_eb_soc
+
+        build_eb_soc(args.user_design, args.build_dir)
+        return
 
     build_soc(
         args.user_design,
