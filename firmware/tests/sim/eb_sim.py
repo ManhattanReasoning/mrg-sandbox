@@ -31,7 +31,7 @@ from cloud_fpga_firmware.memmap import STATUS_BASE, USER_BASE
 from cloud_fpga_firmware.wb_cdc import WishboneCDC
 
 HOST_MAC = bytes.fromhex("021122334455")
-HOST_IP = bytes([192, 168, 1, 10])
+HOST_IP = bytes([198, 51, 100, 10])  # a documentation address (RFC 5737)
 EB_PORT = 1234
 BYTE_CYCLES = 4  # 100 Mbit/s on a 50 MHz PHY clock
 IFG_CYCLES = 12 * BYTE_CYCLES
