@@ -84,7 +84,7 @@ Not exposed: J40 (the LAN8720 wiring above plus the rest of that header),
 the Raspberry Pi socket JP8 (shares four pins with JTAG through R38-R41),
 the PMOD header J31 (not fitted, BOM item 54).
 
-## SPI flash (read-only, `spiflash_*` ports)
+## SPI flash (read-only, `spiflash_*` or `spiflash_rd_*` ports)
 
 The board's SPI configuration flash (Macronix MX25L12835F family, JEDEC id
 C2 20 18, 16 MB, bank 8 at 3.3 V) is free for user data: boards are
@@ -134,9 +134,10 @@ cannot bypass:
 - SCK does not change in the same cycle as CS#.
 
 Not available: 0x35 (on this part it enters QPI mode, where commands use
-four lines), continuous-read/XIP mode (a transaction must start with a
-command), and the quad reads 6B/EB unless the flash's non-volatile QE bit
-has been set out of band (users cannot set it: that is a status write).
+four lines) and continuous-read/XIP mode (a transaction must start with a
+command). The quad reads 6B/EB need the flash's non-volatile QE bit, which
+users cannot set (that is a status write): the platform sets it on every
+board, and `RDSR` (05) tells a design whether it is set.
 
 Timing: the guard registers the outputs and `spiflash_dq_i` once each. The
 pads follow the design's outputs one clock later; `spiflash_dq_i` shows the
@@ -149,6 +150,66 @@ edge E + 3 gets the bit when the period allows it, and one that samples at
 E + 4 gets it in any case; the example design does the latter, with SCK =
 clock / 4. SCK can be at most the user clock / 2. (Simulated, see
 `tests/unit/test_spiflash_example.py`; not yet measured on hardware.)
+
+### The read engine (`spiflash_rd_*` ports): quad reads
+
+Instead of the pins, a design can take a byte stream from the platform's
+read engine (`src/cloud_fpga_firmware/flashreader.py`; example:
+`examples/spiflash_quad/design.v`). The engine issues every flash command
+itself, so a design never chooses one:
+
+```verilog
+output        spiflash_rd_start,   // request a read (taken while rd_ready)
+output [23:0] spiflash_rd_addr,    // first byte, sampled with start
+output [23:0] spiflash_rd_len,     // bytes (0 = none), sampled with start
+input         spiflash_rd_ready,   // probed, and no read in flight
+input  [7:0]  spiflash_rd_data,    // next byte, while rd_valid
+input         spiflash_rd_valid,
+output        spiflash_rd_ack,     // pop it; hold low to pause the stream
+input  [1:0]  spiflash_rd_mode,    // optional: 0 probing, 1 single, 2 quad
+input  [7:0]  spiflash_rd_status   // optional: status register read at start
+```
+
+A design has these or the pin-level ports, not both. What the engine does:
+
+- At start-up it sends RSTEN (0x66, never followed by RST: it only takes a
+  flash out of continuous-read mode an earlier design may have left it in),
+  then reads the status register (RDSR 0x05). If QE (bit 6) is set it uses
+  **QREAD 0x6B** (1-1-4: command and address on DQ0, 8 dummy clocks, data
+  on DQ0..DQ3) for every read; if not, **READ 0x03** (single line, what
+  designs used before). `spiflash_rd_mode` says which. The platform sets QE
+  on every board; a design can never write any flash register.
+- 0x6B rather than 0xEB (1-4-4): the address goes out on DQ0 too, so the
+  guard's command parser stays exact and IO2/IO3 never carry anything from
+  the FPGA; 0x6B has no mode byte, so the flash can never be left in
+  continuous-read mode (where it would take the next command, ours or the
+  host's, as an address); and its 8 dummy clocks are fixed, while 0xEB's
+  depend on the configuration register. It costs 20 more clocks per read
+  request (40 before the first data instead of 20): nothing for streams.
+- WP#/IO2 and HOLD#/IO3 are driven high at all times, except inside a 0x6B
+  transaction from the end of its address until CS# rises, when they are
+  released for the flash to drive. Their output value is a constant 1, and
+  with QE = 0 the engine never releases them: it is safe whatever QE is.
+- The engine and its own `SpiFlashGuard` run in the fixed 50 MHz control
+  clock (cd_sys), not the user clock, so its SCK (25 MHz) and its sampling
+  point are the same in every build and every clock variant. Requests cross
+  to it through a toggle handshake, the data back through an asynchronous
+  FIFO; when a design holds `spiflash_rd_ack` low the engine stops SCK
+  between bytes, so nothing is lost.
+- Measured on the board (examples/spiflash_quad, 1 MiB streams): **12.50
+  MB/s with QE = 1 and 3.125 MB/s with QE = 0**, both the theoretical rate
+  at SCK = 25 MHz (simulation: 12.46 and 3.12 MB/s at the PLL's real cd_sys).
+  1 MiB read back byte for byte in quad mode, through back-pressure.
+
+Proved, not just tested: `tests/formal/reader_safety.sv` (SymbiYosys, IC3,
+all input sequences: requests, back-pressure, reset and every value the
+flash can send back) shows at the pads that every command the engine plus
+guard ever completes is 66, 05, 03 or 6B, that the guard never has to
+refuse one, that IO2/IO3 are never driven low and are released only inside
+a 6B transaction in quad mode after a status read with QE = 1, and that the
+FPGA never drives a line the flash is driving. A mutant engine that sends
+0x02 fails the proof. `tests/unit/test_flashreader.py` simulates it against
+a flash model with QE = 0 and QE = 1.
 
 The build refuses, in both export paths and again in the SoC stage, any
 design that instantiates `USRMCLK`, an I/O buffer (`TRELLIS_IO`, `BB`, `OB`,

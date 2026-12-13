@@ -65,6 +65,34 @@ mode bits, which makes the flash leave that mode.
 The quad and dual-I/O reads (0x6B, 0xEB) need the flash's non-volatile QE
 status bit set; writing it is a status write, which the guard refuses. On a
 flash with QE = 0 use 0x03, 0x0B, 0x3B or 0xBB.
+
+The read engine (``spiflash_rd_*``, flashreader.py)
+---------------------------------------------------
+Instead of the pins, a design can take a byte stream from the platform's
+read engine, which issues every command itself: quad reads (0x6B) when the
+flash's QE bit is set -- the platform sets it, a design never can -- and
+single-line reads (0x03) when it is not. A design has either these ports or
+the ones above, never both:
+
+    output        spiflash_rd_start   request a read (taken while ready)
+    output [23:0] spiflash_rd_addr    first byte, sampled with start
+    output [23:0] spiflash_rd_len     bytes to read (0 = none), sampled
+                                      with start
+    input         spiflash_rd_ready   probed, and no read in flight
+    input  [7:0]  spiflash_rd_data    next byte (valid while rd_valid)
+    input         spiflash_rd_valid
+    output        spiflash_rd_ack     pop the byte (only counts while
+                                      rd_valid); hold it low to pause --
+                                      the engine stops the flash clock, no
+                                      byte is lost
+    input  [1:0]  spiflash_rd_mode    optional: 0 probing the flash,
+                                      1 single (0x03), 2 quad (0x6B)
+    input  [7:0]  spiflash_rd_status  optional: the flash status register
+                                      the engine read at start-up
+
+All in cd_user. The engine runs in the fixed 50 MHz control clock (SCK
+25 MHz whatever the user clock), so a design gets 12.5 MB/s in quad mode
+and 3.1 MB/s in single mode (measured on the board, 1 MiB streams).
 """
 
 from __future__ import annotations
@@ -130,7 +158,25 @@ SPIFLASH_PORTS = {
     "spiflash_blocked": (1, "input"),
 }
 REQUIRED_PORTS = frozenset(SPIFLASH_PORTS) - {"spiflash_blocked"}
+
+# The read engine's ports (flashreader.SpiFlashReader), the alternative to
+# the pin-level ones above.
+READER_PORTS = {
+    "spiflash_rd_start": (1, "output"),
+    "spiflash_rd_addr": (24, "output"),
+    "spiflash_rd_len": (24, "output"),
+    "spiflash_rd_ready": (1, "input"),
+    "spiflash_rd_data": (8, "input"),
+    "spiflash_rd_valid": (1, "input"),
+    "spiflash_rd_ack": (1, "output"),
+    "spiflash_rd_mode": (2, "input"),
+    "spiflash_rd_status": (8, "input"),
+}
+READER_OPTIONAL = frozenset({"spiflash_rd_mode", "spiflash_rd_status"})
+READER_REQUIRED = frozenset(READER_PORTS) - READER_OPTIONAL
+ALL_PORTS = {**SPIFLASH_PORTS, **READER_PORTS}
 PREFIX = "spiflash_"
+READER_PREFIX = "spiflash_rd_"
 
 
 class SpiflashContractError(ValueError):
@@ -139,20 +185,41 @@ class SpiflashContractError(ValueError):
 
 @dataclass(frozen=True)
 class SpiflashSpec:
-    """Whether a user design asks for the flash, and for the blocked flag."""
+    """How a user design reaches the flash, if at all.
+
+    ``enabled``: the pin-level ports (through the guard), with the optional
+    blocked flag if ``has_blocked``. ``reader``: the read engine's ports,
+    with the optional mode/status inputs it lists.
+    """
 
     enabled: bool = False
     has_blocked: bool = False
+    reader: bool = False
+    has_mode: bool = False
+    has_status: bool = False
+
+    @property
+    def uses_flash(self) -> bool:
+        return self.enabled or self.reader
 
 
 NO_SPIFLASH = SpiflashSpec()
 
 
-def contract_str() -> str:
-    return "optional spiflash ports, all or none: " + ", ".join(
+def _ports_str(ports, required) -> str:
+    return ", ".join(
         f"{name}[{width}] ({direction}"
-        + (", optional)" if name not in REQUIRED_PORTS else ")")
-        for name, (width, direction) in SPIFLASH_PORTS.items()
+        + (", optional)" if name not in required else ")")
+        for name, (width, direction) in ports.items()
+    )
+
+
+def contract_str() -> str:
+    return (
+        "optional spiflash ports, all or none: "
+        + _ports_str(SPIFLASH_PORTS, REQUIRED_PORTS)
+        + "; or, instead, the read engine's ports: "
+        + _ports_str(READER_PORTS, READER_REQUIRED)
     )
 
 
@@ -173,14 +240,14 @@ def spiflash_spec(ports: dict) -> SpiflashSpec:
     """
     if not ports:
         return NO_SPIFLASH
-    unknown = set(ports) - set(SPIFLASH_PORTS)
+    unknown = set(ports) - set(ALL_PORTS)
     if unknown:
         raise SpiflashContractError(
             f"unknown spiflash port(s): {', '.join(sorted(unknown))}"
         )
     for name, shape in ports.items():
-        if tuple(shape) != SPIFLASH_PORTS[name]:
-            width, direction = SPIFLASH_PORTS[name]
+        if tuple(shape) != ALL_PORTS[name]:
+            width, direction = ALL_PORTS[name]
             raise SpiflashContractError(
                 f"{name} must be a {width}-bit {direction}, got "
                 f"{shape[0]}-bit {shape[1]}"
@@ -190,6 +257,28 @@ def spiflash_spec(ports: dict) -> SpiflashSpec:
                     else ""
                 )
             )
+    reader = {name for name in ports if name.startswith(READER_PREFIX)}
+    if reader:
+        if reader != set(ports):
+            raise SpiflashContractError(
+                "a design has either the pin-level spiflash ports or the read "
+                "engine's spiflash_rd_* ports, not both (got "
+                + ", ".join(sorted(set(ports) - reader))
+                + " with the spiflash_rd_* ones)"
+            )
+        missing = READER_REQUIRED - reader
+        if missing:
+            raise SpiflashContractError(
+                f"missing spiflash port(s): {', '.join(sorted(missing))} "
+                "(a design that uses the read engine has all of "
+                + ", ".join(sorted(READER_REQUIRED))
+                + ")"
+            )
+        return SpiflashSpec(
+            reader=True,
+            has_mode="spiflash_rd_mode" in ports,
+            has_status="spiflash_rd_status" in ports,
+        )
     missing = REQUIRED_PORTS - set(ports)
     if missing:
         raise SpiflashContractError(

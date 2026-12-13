@@ -54,6 +54,7 @@ from migen.genlib.cdc import MultiReg
 
 from .crg import CRG
 from .flashguard import SpiFlashGuard
+from .flashreader import SpiFlashReader
 from .gpio import NO_GPIO, read_gpio_spec
 from .identity import load_placeholder
 from .memmap import (
@@ -96,8 +97,10 @@ class UserDesignWrapper(Module):
 
     ``spiflash`` (a spiflash.SpiflashSpec): with it enabled, user_design's
     spiflash_* ports go to ``self.flashguard`` (a SpiFlashGuard in cd_user),
-    whose pad side the SoC wires to the flash. The design never reaches the
-    flash pins any other way.
+    whose pad side the SoC wires to the flash. With ``reader``, its
+    spiflash_rd_* ports go to ``self.flashreader`` (a SpiFlashReader: engine
+    in cd_sys, ports in cd_user), behind ``self.flashguard`` in cd_sys. The
+    design never reaches the flash pins any other way.
     """
 
     def __init__(self, solve_cycle_counter=None, gpio=NO_GPIO, spiflash=NO_SPIFLASH):
@@ -140,6 +143,34 @@ class UserDesignWrapper(Module):
             )
             if spiflash.has_blocked:
                 flash_ports.update(i_spiflash_blocked=guard.blocked)
+        elif spiflash.reader:
+            # The read engine runs in cd_sys (fixed clock: its SCK and
+            # sampling point never depend on the user clock), behind its own
+            # guard, also in cd_sys; only its request/stream side is cd_user.
+            reader = SpiFlashReader()
+            guard = SpiFlashGuard()
+            self.submodules.flashreader = reader
+            self.submodules.flashguard = guard
+            self.comb += [
+                guard.cs_n.eq(reader.cs_n),
+                guard.sck.eq(reader.sck),
+                guard.dq_o.eq(reader.dq_o),
+                guard.dq_oe.eq(reader.dq_oe),
+                reader.dq_i.eq(guard.dq_i),
+            ]
+            flash_ports.update(
+                o_spiflash_rd_start=reader.start,
+                o_spiflash_rd_addr=reader.addr,
+                o_spiflash_rd_len=reader.length,
+                i_spiflash_rd_ready=reader.ready,
+                i_spiflash_rd_data=reader.data,
+                i_spiflash_rd_valid=reader.valid,
+                o_spiflash_rd_ack=reader.ack,
+            )
+            if spiflash.has_mode:
+                flash_ports.update(i_spiflash_rd_mode=reader.mode)
+            if spiflash.has_status:
+                flash_ports.update(i_spiflash_rd_status=reader.status)
 
         self.specials += Instance(
             "user_design",
@@ -287,11 +318,12 @@ class CloudFPGASoC(SoCCore):
         CS is a plain output; DQ0..DQ3 are bidirectional buffers whose output
         enables the guard owns; the clock goes to the dedicated MCLK pin
         through USRMCLK (USRMCLKTS = 0: always driven). The guard's pad-side
-        signals are registers in cd_user, and spiflash_dq_i is registered
+        signals are registers in its domain (cd_user for the pin-level
+        ports, cd_sys behind the read engine), and dq_i is registered
         once more inside the guard (the flash's data is synchronous to the
         clock the guard sends it, so no synchroniser is needed).
         """
-        if not spiflash.enabled:
+        if not spiflash.uses_flash:
             return
         guard = self.user.flashguard
         platform.add_extension(spiflash_io())
@@ -301,9 +333,7 @@ class CloudFPGASoC(SoCCore):
             self.specials += Tristate(
                 pads.dq[n], guard.pad_dq_o[n], guard.pad_dq_oe[n], guard.pad_dq_i[n]
             )
-        self.specials += Instance(
-            "USRMCLK", i_USRMCLKI=guard.pad_sck, i_USRMCLKTS=0
-        )
+        self.specials += Instance("USRMCLK", i_USRMCLKI=guard.pad_sck, i_USRMCLKTS=0)
 
 
 def build_soc(
@@ -381,13 +411,20 @@ def build_soc(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--user-design", required=True,
-                        help="user design Verilog (top module: user_design)")
+    parser.add_argument(
+        "--user-design",
+        required=True,
+        help="user design Verilog (top module: user_design)",
+    )
     parser.add_argument("--build-dir", default=DEFAULT_BUILD_DIR)
-    parser.add_argument("--rom-init", default=None,
-                        help="firmware_rom.bin to bake into ROM")
-    parser.add_argument("--headers-only", action="store_true",
-                        help="generate CSR headers and libraries, skip gateware")
+    parser.add_argument(
+        "--rom-init", default=None, help="firmware_rom.bin to bake into ROM"
+    )
+    parser.add_argument(
+        "--headers-only",
+        action="store_true",
+        help="generate CSR headers and libraries, skip gateware",
+    )
     args = parser.parse_args()
 
     build_soc(

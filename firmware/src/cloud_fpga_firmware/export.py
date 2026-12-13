@@ -19,7 +19,7 @@ otherwise leave any extra port dangling.
 The exceptions are the optional peripheral ports, in both languages: user
 GPIO (gpio_i, gpio_o, gpio_oe: the board's free header pins, see gpio.py)
 and the read-only SPI flash (spiflash_*: see spiflash.py), checked against
-gpio.GPIO_PORTS and spiflash.SPIFLASH_PORTS.
+gpio.GPIO_PORTS and spiflash.ALL_PORTS (pin-level or read engine).
 
 Every export also checks the primitives the design instantiates
 (primitives.py): no I/O buffers, no USRMCLK, no LOC attributes -- a design
@@ -215,7 +215,7 @@ def _matches_verilog_wb_contract(ports):
     return (
         rest == VERILOG_WB_PORTS
         and set(gpio) <= set(GPIO_PORTS)
-        and set(flash) <= set(spiflash.SPIFLASH_PORTS)
+        and set(flash) <= set(spiflash.ALL_PORTS)
     )
 
 
@@ -375,12 +375,12 @@ def _is_wishbone_design(obj):
 def design_ports(dut):
     """The port list passed to Verilog generation: the fixed Wishbone ports,
     then whichever optional GPIO (gpio.GPIO_PORTS) and spiflash
-    (spiflash.SPIFLASH_PORTS) ports the design has."""
+    (spiflash.ALL_PORTS) ports the design has."""
     from amaranth.hdl import Signal
 
     optional = [
         getattr(dut, name)
-        for name in (*GPIO_PORTS, *spiflash.SPIFLASH_PORTS)
+        for name in (*GPIO_PORTS, *spiflash.ALL_PORTS)
         if isinstance(getattr(dut, name, None), Signal)
     ]
     return [getattr(dut, name) for name in WB_PORTS] + optional
