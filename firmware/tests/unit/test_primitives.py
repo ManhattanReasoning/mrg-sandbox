@@ -219,3 +219,18 @@ def test_refused_at_soc_stage(tmp_path):
     path.write_text(text)
     with pytest.raises(PrimitiveError, match="USRMCLK"):
         build_soc(str(path), build_dir=str(tmp_path / "b"), compile_gateware=False)
+
+
+def test_refused_at_etherbone_soc_stage(tmp_path):
+    """build_eb_soc (MRG_PLATFORM=etherbone) runs the same authoritative
+    check before LiteX sees the design."""
+    pytest.importorskip("litex")
+    pytest.importorskip("liteeth")
+    from cloud_fpga_firmware.eb_soc import build_eb_soc
+
+    body, extra, _ = ATTACKS["usrmclk"]
+    path = _design(tmp_path, body, extra)
+    text = path.read_text().replace("module top(", "module user_design(")
+    path.write_text(text)
+    with pytest.raises(PrimitiveError, match="USRMCLK"):
+        build_eb_soc(str(path), str(tmp_path / "b"), compile_gateware=False)

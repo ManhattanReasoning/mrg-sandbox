@@ -710,15 +710,25 @@ class _RMIIPads:
 class CloudFPGAEtherboneSoC(LiteXModule):
     """The board top level for MRG_PLATFORM=etherbone."""
 
-    def __init__(self, platform, solve_cycle_counter=None, gpio=None, **core_kwargs):
+    def __init__(
+        self,
+        platform,
+        solve_cycle_counter=None,
+        gpio=None,
+        spiflash=None,
+        **core_kwargs,
+    ):
         from liteeth.phy.rmii import LiteEthPHYRMII
 
         from .crg import CRG
         from .gpio import NO_GPIO
         from .soc import CloudFPGASoC, UserDesignWrapper
+        from .spiflash import NO_SPIFLASH
 
         if gpio is None:
             gpio = NO_GPIO
+        if spiflash is None:
+            spiflash = NO_SPIFLASH
         self.crg = CRG(platform)
         eth = platform.request("eth")
         self.ethphy = LiteEthPHYRMII(
@@ -726,7 +736,7 @@ class CloudFPGAEtherboneSoC(LiteXModule):
         )
         set_rmii_tx_gap(self.ethphy)
 
-        self.user = UserDesignWrapper(solve_cycle_counter, gpio)
+        self.user = UserDesignWrapper(solve_cycle_counter, gpio, spiflash)
         self.core = core = EtherboneCore(
             self.ethphy,
             self.user.bus,
@@ -735,8 +745,11 @@ class CloudFPGAEtherboneSoC(LiteXModule):
             mdio={},
             **core_kwargs,
         )
-        # The same GPIO wiring as the CPU platform (it only needs self.user).
+        # The same GPIO and SPI flash wiring as the CPU platform (they only
+        # need self.user; the flash guard and read engine run in cd_sys,
+        # 50 MHz on both platforms).
         CloudFPGASoC._add_user_gpio(self, platform, gpio)
+        CloudFPGASoC._add_user_spiflash(self, platform, spiflash)
 
         # MDIO pins.
         self.comb += eth.mdc.eq(core.mdio.mdc)
@@ -773,11 +786,19 @@ def build_eb_soc(
     from .gpio import read_gpio_spec
     from .memmap import TIMING_TARGET_MHZ
     from .platform import ECP5EvalPlatform
+    from .primitives import check_user_design
+    from .spiflash import read_spiflash_spec
 
+    # The authoritative primitive check, as in soc.build_soc: this stage
+    # runs no user code (primitives.py).
+    check_user_design(user_design_v)
     platform = ECP5EvalPlatform()
     platform.add_source(user_design_v)
     soc = CloudFPGAEtherboneSoC(
-        platform, gpio=read_gpio_spec(user_design_v), **core_kwargs
+        platform,
+        gpio=read_gpio_spec(user_design_v),
+        spiflash=read_spiflash_spec(user_design_v),
+        **core_kwargs,
     )
     freq_mhz = CONTROL_CLK_FREQ / 1e6
     platform.add_platform_command(

@@ -220,6 +220,24 @@ not built by this pipeline, `python -m cloud_fpga_firmware.flashcheck
 BITSTREAM` reports whether the bitstream drives the flash clock (USRMCLK) at
 all; without it the flash cannot receive any command.
 
+## Platforms and transport (`MRG_PLATFORM`)
+
+The board's control plane is built one of two ways; the user-design contract
+(Wishbone at `USER_BASE`, `gpio_*`, `spiflash_*`), the identity ROM and its
+flash-time patch, and the bitstream file name are the same on both.
+
+| | `cpu` (default) | `etherbone` |
+|---|---|---|
+| Control plane | VexRiscv + lwIP firmware (`sw/`) | LiteEth hardware UDP/IP, no CPU (`eb_soc.py`) |
+| Transport | Wishbone-over-TCP bridge, TCP port 1234 (protocol v2, firmware/README.md) | Etherbone over UDP port 1234 (firmware/ETHERBONE.md) |
+| ICMP / ARP | lwIP | LiteEth |
+| PHY bring-up | firmware, over LiteEth's MDIO CSRs | gateware FSM (`mdio.py`) |
+
+A host that drives both tells them apart after each flash by probing (an
+Etherbone probe on UDP 1234 and a TCP connect on 1234; neither stack answers
+the other). A host agent with Etherbone support translates protocol v2 into
+Etherbone, so clients above it see the same ops and replies either way.
+
 ## Network addresses
 
 | Device | IP | MAC |
@@ -281,6 +299,11 @@ version, check word and the MAC high half. On failure (e.g. an unpatched
 placeholder bitstream) the firmware halts before `lwip_init` with debug LEDs
 `0x0A` (D7 + D9) and never joins the network, so an unpatched bitstream cannot
 claim any board's address. Otherwise it uses the decoded MAC and IP.
+
+**Gateware (Etherbone platform).** `identity_rom.py` applies the same checks
+in a boot loader before the PHY's receive stream is opened. A placeholder or
+bad image lights D8 and the board sends nothing (no ARP, no reply); a valid
+one lights D6 and its MAC and IP feed LiteEth's UDP/IP core.
 
 **Flash-time patch.** `python -m cloud_fpga_firmware.identity patch in.bit
 <id> -o out.bit` (or `identity.patch_bitstream()`; stdlib only, needs
@@ -361,34 +384,41 @@ openFPGALoader -b ecpix5 /tmp/cloud-fpga-build/gateware/cloud_fpga_soc_board0.bi
 
 ## LED codes
 
-| LED | Meaning |
-|-----|---------|
-| D5 blinking ~1.5 Hz | SoC clock running |
-| D6 (debug bit 0) | main() reached |
-| D7 (debug bit 1) | lwIP netif up |
-| D8 (debug bit 2) | request received |
-| D9 (debug bit 3) | listening / response sent |
+| LED | CPU platform (default) | Etherbone platform |
+|-----|------------------------|--------------------|
+| D5 | blinking ~1.5 Hz: SoC clock running | blinking: heartbeat |
+| D6 | debug bit 0: main() reached | identity valid |
+| D7 | debug bit 1: lwIP netif up | Ethernet link up (live) |
+| D8 | debug bit 2: request received | identity invalid (placeholder or bad image) |
+| D9 | debug bit 3: listening / response sent | Etherbone activity (50 ms per record) |
 
-Healthy idle after boot: D5 blinking, D6 + D7 + D9 on. D7 + D9 on with D6
-off (code `0x0A`) means the firmware found no valid identity and halted:
-the bitstream was flashed without the identity patch.
+CPU platform: healthy idle after boot is D5 blinking, D6 + D7 + D9 on. D7 +
+D9 on with D6 off (code `0x0A`) means the firmware found no valid identity
+and halted: the bitstream was flashed without the identity patch.
+
+Etherbone platform: healthy idle is D5 blinking, D6 + D7 on, D9 flickering
+with traffic. D8 on means no valid identity: the board stays silent.
 
 ## Host network setup (macOS dev machine; resets on reboot)
 
 ```sh
 sudo ifconfig <iface> 192.168.1.1 netmask 255.255.255.0
 sudo arp -s 192.168.1.101 02:00:00:00:00:01
-ping 192.168.1.101          # expect ~1-6 ms replies (ICMP handled by lwIP)
+ping 192.168.1.101          # expect ~1-6 ms replies (ICMP: lwIP, or LiteEth on etherbone)
 ```
 
-If ping fails: check D6/D7 lit, `status: active` on the interface, ARP
+If ping fails: check D6/D7 lit (both platforms), `status: active` on the interface, ARP
 entry not `(incomplete)`, both USB cables connected. On Linux hosts the
 equivalents live in infra/netplan and infra/udev.
 
 ## Known quirks
 
-- Occasional ~1 s response on a fresh TCP connection: SYN retransmit
-  caused by lwIP's small PCB pool (tuned for 16 KB SRAM). Harmless.
+- CPU platform: occasional ~1 s response on a fresh TCP connection: SYN
+  retransmit caused by lwIP's small PCB pool (tuned for 16 KB SRAM).
+  Harmless.
+- Etherbone platform: LiteEth's MAC does not filter by destination MAC, so
+  a frame to another unicast MAC carrying the board's IP is answered.
+  Harmless on a switched LAN with unique IPs (firmware/ETHERBONE.md).
 - `/tmp` build dir is wiped on macOS reboot; rerun build.py.
 - The bitstream loads into volatile SRAM config: reprogram after every
   board power cycle.

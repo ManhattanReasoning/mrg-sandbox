@@ -4,7 +4,9 @@
 VexRiscv CPU and its lwIP firmware: LiteEth's hardware UDP/IP stack answers
 Etherbone on UDP port 1234 and masters the same Wishbone bus the firmware
 used to. The user-design contract, `USER_BASE`, the GPIO pins, the
-flash-time identity patch and the bitstream file name are unchanged.
+read-only SPI flash ports (`spiflash_*`, through the same guard and read
+engine), the pin-level primitive check, the flash-time identity patch and
+the bitstream file name are unchanged.
 `MRG_PLATFORM=cpu` (the default) builds the CPU platform exactly as before.
 
 The host agent translates the cloud's protocol v2 into Etherbone, so the SDK,

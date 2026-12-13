@@ -5,7 +5,8 @@ LiteX SoC definition and bare-metal firmware for each ECP5-5G FPGA node. This is
 ## Structure
 
 - `src/cloud_fpga_firmware/` — Python LiteX SoC definition (VexRiscv CPU, LiteEth MAC, Wishbone bus, PLL)
-- `sw/` — bare-metal C firmware compiled for the VexRiscv RISC-V CPU; handles ethernet initialization and Wishbone packet routing
+- `src/cloud_fpga_firmware/eb_soc.py` — the CPU-free Etherbone platform, built with `MRG_PLATFORM=etherbone` (default `cpu`; see [ETHERBONE.md](ETHERBONE.md) and HARDWARE.md, "Platforms and transport")
+- `sw/` — bare-metal C firmware compiled for the VexRiscv RISC-V CPU (CPU platform only); handles ethernet initialization and Wishbone packet routing
 - `src/cloud_fpga_firmware/compiler/` — the design → bitstream pipeline (see below)
 - `src/cloud_fpga_firmware/identity.py` — board network identity: the identity ROM image format and the flash-time bitstream patch tool (see HARDWARE.md, "Board identity")
 - `constraints/` — ECP5 pin constraint file (.lpf) mapping signal names to physical board pins (*Note:  Claude said this is used but not sure where we did already. Remove if you end up not needing it.*)
@@ -79,6 +80,10 @@ JTAG, SerDes, global reset) or use `LOC` attributes; the export and SoC
 stages refuse them (`primitives.py`).
 
 ## Bridge wire protocol: bulk reads (protocol version 2)
+
+This is the CPU platform's transport. On the Etherbone platform the board
+speaks Etherbone over UDP instead, and the host agent translates protocol v2
+into it, so clients see the same ops and replies (ETHERBONE.md).
 
 The Wishbone-over-TCP bridge (`sw/wishbone_tcp.c`) answers, besides plain
 writes (`0x01`, `0x81` fixed-address) and reads (`0x02`):
