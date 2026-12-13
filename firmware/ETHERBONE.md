@@ -115,7 +115,7 @@ bit against a LAN8720A model in `tests/unit/test_mdio.py`.
 
 ## Fixes and findings relative to stock LiteEth
 
-- **RX admit/drop FIFO** (`EtherboneRxFifo`, 2048 words, 4 DP16KD) between
+- **RX admit/drop FIFO** (`EtherboneRxFifo`, 2048 words) between
   the UDP port and the Etherbone decoder. Stock LiteEth has none: when the
   record buffer is full, back-pressure reaches the MAC, which cannot stall
   the PHY, so beats are lost mid-packet; a lost `last` merges two requests
