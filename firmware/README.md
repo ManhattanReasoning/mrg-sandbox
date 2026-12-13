@@ -68,6 +68,11 @@ optional peripheral ports the SoC wires for it (HARDWARE.md has the details):
   access to the 16 MB SPI configuration flash through the platform's
   command filter (`spiflash.py`, `flashguard.py`; example in
   `examples/spiflash_read/`).
+- or, instead, `spiflash_rd_*`: a byte stream from the platform's read
+  engine, quad (0x6B, about 12.5 MB/s) when the flash's QE bit is set and
+  single-line (0x03, about 3.1 MB/s) otherwise, with the mode it picked in
+  `spiflash_rd_mode` (`flashreader.py`; example in
+  `examples/spiflash_quad/`).
 
 Designs may not instantiate pin-level primitives (I/O buffers, `USRMCLK`,
 JTAG, SerDes, global reset) or use `LOC` attributes; the export and SoC
