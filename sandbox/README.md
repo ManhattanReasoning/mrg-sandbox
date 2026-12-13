@@ -102,15 +102,17 @@ python3 -m mrg_build --design ../examples/hello_wishbone/design.py --mode pnr
 Tiers:
 - **`synth`** — core-only (just the user design): cheap util/feasibility. Fully
   deterministic.
-- **`pnr`** with `--design` — **full SoC** (VexRiscv + LiteEth + user design):
+- **`pnr`** with `--design` — **full SoC** (the platform the cloud builds: the
+  CPU-free LiteEth + Etherbone SoC by default, VexRiscv + LiteEth with
+  `MRG_PLATFORM=cpu`; plus the user design):
   the truthful system-clock Fmax + SoC-wide util. Clocking and timing are
   separate knobs: `--sys-clk-mhz` re-clocks the SoC (the PLL output; default
   `SYS_CLK_FREQ`), `--timing-target-mhz` is the constraint PnR optimizes and
   grades against (default: the sys clock) — so "can this design do 90 MHz" is
   askable without re-clocking, and grading targets aren't limited to what the
   PLL can synthesize. `--target-mhz` is the legacy single knob and sets both.
-  ROM is left empty (contents don't affect timing/area), so no firmware build
-  is needed for the report. Reports carry `scope: "core" | "soc"`.
+  On the CPU platform the ROM is left empty (contents don't affect
+  timing/area), so no firmware build is needed for the report. Reports carry `scope: "core" | "soc"`.
 - **`pnr`** with `--source X.v` — core-only PnR on standalone Verilog.
 
 **Determinism caveat (full SoC only):** LiteX/Migen emit the netlist with

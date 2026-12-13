@@ -226,12 +226,16 @@ The board's control plane is built one of two ways; the user-design contract
 (Wishbone at `USER_BASE`, `gpio_*`, `spiflash_*`), the identity ROM and its
 flash-time patch, and the bitstream file name are the same on both.
 
-| | `cpu` (default) | `etherbone` |
+| | `etherbone` (default) | `cpu` (`MRG_PLATFORM=cpu`) |
 |---|---|---|
-| Control plane | VexRiscv + lwIP firmware (`sw/`) | LiteEth hardware UDP/IP, no CPU (`eb_soc.py`) |
-| Transport | Wishbone-over-TCP bridge, TCP port 1234 (protocol v2, firmware/README.md) | Etherbone over UDP port 1234 (firmware/ETHERBONE.md) |
-| ICMP / ARP | lwIP | LiteEth |
-| PHY bring-up | firmware, over LiteEth's MDIO CSRs | gateware FSM (`mdio.py`) |
+| Control plane | LiteEth hardware UDP/IP, no CPU (`eb_soc.py`) | VexRiscv + lwIP firmware (`sw/`) |
+| Transport | Etherbone over UDP port 1234 (firmware/ETHERBONE.md) | Wishbone-over-TCP bridge, TCP port 1234 (protocol v2, firmware/README.md) |
+| ICMP / ARP | LiteEth | lwIP |
+| PHY bring-up | gateware FSM (`mdio.py`) | firmware, over LiteEth's MDIO CSRs |
+
+`MRG_PLATFORM` unset or empty means `etherbone`; any value other than
+`etherbone` or `cpu` fails the build before its first stage. The CPU
+platform stays buildable for designs and tools that need it.
 
 A host that drives both tells them apart after each flash by probing (an
 Etherbone probe on UDP 1234 and a TCP connect on 1234; neither stack answers
@@ -382,29 +386,35 @@ python firmware/build.py --fpga-id 0     # defaults to the SAT solver example
 openFPGALoader -b ecpix5 /tmp/cloud-fpga-build/gateware/cloud_fpga_soc_board0.bit
 ```
 
+This builds the Etherbone platform; `MRG_PLATFORM=cpu python firmware/build.py ...`
+builds the CPU platform (which also needs the RISC-V cross compiler above).
+A board on the Etherbone platform answers ping and Etherbone on UDP 1234,
+not TCP: talk to it through a host agent with Etherbone support or an
+Etherbone client (ETHERBONE.md).
+
 ## LED codes
 
-| LED | CPU platform (default) | Etherbone platform |
-|-----|------------------------|--------------------|
-| D5 | blinking ~1.5 Hz: SoC clock running | blinking: heartbeat |
-| D6 | debug bit 0: main() reached | identity valid |
-| D7 | debug bit 1: lwIP netif up | Ethernet link up (live) |
-| D8 | debug bit 2: request received | identity invalid (placeholder or bad image) |
-| D9 | debug bit 3: listening / response sent | Etherbone activity (50 ms per record) |
+| LED | Etherbone platform (default) | CPU platform |
+|-----|------------------------------|--------------|
+| D5 | blinking: heartbeat | blinking ~1.5 Hz: SoC clock running |
+| D6 | identity valid | debug bit 0: main() reached |
+| D7 | Ethernet link up (live) | debug bit 1: lwIP netif up |
+| D8 | identity invalid (placeholder or bad image) | debug bit 2: request received |
+| D9 | Etherbone activity (50 ms per record) | debug bit 3: listening / response sent |
+
+Etherbone platform: healthy idle is D5 blinking, D6 + D7 on, D9 flickering
+with traffic. D8 on means no valid identity: the board stays silent.
 
 CPU platform: healthy idle after boot is D5 blinking, D6 + D7 + D9 on. D7 +
 D9 on with D6 off (code `0x0A`) means the firmware found no valid identity
 and halted: the bitstream was flashed without the identity patch.
-
-Etherbone platform: healthy idle is D5 blinking, D6 + D7 on, D9 flickering
-with traffic. D8 on means no valid identity: the board stays silent.
 
 ## Host network setup (macOS dev machine; resets on reboot)
 
 ```sh
 sudo ifconfig <iface> 192.168.1.1 netmask 255.255.255.0
 sudo arp -s 192.168.1.101 02:00:00:00:00:01
-ping 192.168.1.101          # expect ~1-6 ms replies (ICMP: lwIP, or LiteEth on etherbone)
+ping 192.168.1.101          # expect ~1-6 ms replies (ICMP: LiteEth, or lwIP on the CPU platform)
 ```
 
 If ping fails: check D6/D7 lit (both platforms), `status: active` on the interface, ARP

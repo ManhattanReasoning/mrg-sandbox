@@ -1,4 +1,6 @@
-"""Cloud FPGA base SoC: VexRiscv + LiteEth + a pluggable user design.
+"""Cloud FPGA SoC, CPU platform (MRG_PLATFORM=cpu): VexRiscv + LiteEth + a
+pluggable user design. The default platform is eb_soc.py (no CPU); the CLI
+below dispatches on MRG_PLATFORM.
 
 The user design is a Verilog module named `user_design` implementing the
 Wishbone B4 slave contract:
@@ -30,9 +32,10 @@ FPSAT solve-cycle counter (solve_counter.py; FPSAT register map v1 sections
 3.8 and 9), which answers words 10-11 of the user region itself. Unset (the
 default), all 512 words are forwarded to user_design unchanged.
 
-MRG_PLATFORM=etherbone builds the CPU-free platform instead (eb_soc.py:
-LiteEth hardware UDP/IP + Etherbone, same user-design contract and
-USER_BASE); --headers-only is then a no-op and --rom-init is ignored.
+The CLI builds the platform MRG_PLATFORM names: the CPU-free platform by
+default (eb_soc.py: LiteEth hardware UDP/IP + Etherbone, same user-design
+contract and USER_BASE; --headers-only is then a no-op and --rom-init is
+ignored), this module's SoC with MRG_PLATFORM=cpu.
 """
 
 import argparse

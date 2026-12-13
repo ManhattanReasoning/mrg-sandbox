@@ -4,8 +4,8 @@ LiteX SoC definition and bare-metal firmware for each ECP5-5G FPGA node. This is
 
 ## Structure
 
-- `src/cloud_fpga_firmware/` — Python LiteX SoC definition (VexRiscv CPU, LiteEth MAC, Wishbone bus, PLL)
-- `src/cloud_fpga_firmware/eb_soc.py` — the CPU-free Etherbone platform, built with `MRG_PLATFORM=etherbone` (default `cpu`; see [ETHERBONE.md](ETHERBONE.md) and HARDWARE.md, "Platforms and transport")
+- `src/cloud_fpga_firmware/eb_soc.py` — the CPU-free Etherbone platform (LiteEth hardware UDP/IP + Etherbone), **the default** (see [ETHERBONE.md](ETHERBONE.md) and HARDWARE.md, "Platforms and transport")
+- `src/cloud_fpga_firmware/soc.py` — the CPU platform (VexRiscv CPU, LiteEth MAC, Wishbone bus, PLL), built with `MRG_PLATFORM=cpu`
 - `sw/` — bare-metal C firmware compiled for the VexRiscv RISC-V CPU (CPU platform only); handles ethernet initialization and Wishbone packet routing
 - `src/cloud_fpga_firmware/compiler/` — the design → bitstream pipeline (see below)
 - `src/cloud_fpga_firmware/identity.py` — board network identity: the identity ROM image format and the flash-time bitstream patch tool (see HARDWARE.md, "Board identity")
@@ -18,7 +18,11 @@ LiteX SoC definition and bare-metal firmware for each ECP5-5G FPGA node. This is
 `cloud_fpga_firmware.compiler` is the full pipeline: export the user design,
 generate the SoC headers, compile the Wishbone-bridge firmware, then
 synthesize, place, route and pack the SoC (plus re-clocked copies of the
-bitstream at every user clock the PLL can reach without a rebuild). It is the
+bitstream at every user clock the PLL can reach without a rebuild). On the
+Etherbone platform, the default, there is no CPU: the header and firmware
+stages are recorded as `skipped` and the SoC is built without a ROM image.
+Set `MRG_PLATFORM=cpu` in the pipeline's environment to build the CPU
+platform instead. It is the
 same code the managed cloud builds run, and what `mrg run --local` runs inside
 the `mrg-sandbox` image, so a local build and a cloud build of one design go
 through identical steps.
@@ -81,9 +85,10 @@ stages refuse them (`primitives.py`).
 
 ## Bridge wire protocol: bulk reads (protocol version 2)
 
-This is the CPU platform's transport. On the Etherbone platform the board
-speaks Etherbone over UDP instead, and the host agent translates protocol v2
-into it, so clients see the same ops and replies (ETHERBONE.md).
+This is the CPU platform's transport (`MRG_PLATFORM=cpu`). On the Etherbone
+platform, the default, the board speaks Etherbone over UDP instead, and the
+host agent translates protocol v2 into it, so clients see the same ops and
+replies (ETHERBONE.md).
 
 The Wishbone-over-TCP bridge (`sw/wishbone_tcp.c`) answers, besides plain
 writes (`0x01`, `0x81` fixed-address) and reads (`0x02`):

@@ -72,18 +72,21 @@ SOLVE_CYCLE_COUNTER = os.environ.get("MRG_SOLVE_CYCLE_COUNTER", "").strip().lowe
 )
 
 # Which platform the SoC is built as (MRG_PLATFORM):
-#   "cpu"        VexRiscv + LiteEth MAC + the lwIP Wishbone-bridge firmware
-#                (soc.py); TCP on port 1234. The default.
 #   "etherbone"  no CPU: LiteEth hardware UDP/IP + Etherbone on UDP port 1234
 #                (eb_soc.py). No firmware, so the build skips the header and
-#                firmware stages. The host agent speaks Etherbone to it.
+#                firmware stages. The host agent speaks Etherbone to it. The
+#                default.
+#   "cpu"        VexRiscv + LiteEth MAC + the lwIP Wishbone-bridge firmware
+#                (soc.py); TCP on port 1234. Still built on request, for
+#                designs and tools that need the CPU platform.
 PLATFORMS = ("cpu", "etherbone")
+DEFAULT_PLATFORM = "etherbone"
 
 
 def platform_from_env(environ=None) -> str:
-    """MRG_PLATFORM, validated; "cpu" when unset or empty."""
+    """MRG_PLATFORM, validated; DEFAULT_PLATFORM when unset or empty."""
     value = (environ if environ is not None else os.environ).get("MRG_PLATFORM", "")
-    value = value.strip().lower() or "cpu"
+    value = value.strip().lower() or DEFAULT_PLATFORM
     if value not in PLATFORMS:
         raise ValueError(
             f"MRG_PLATFORM={value!r}: expected one of {', '.join(PLATFORMS)}"

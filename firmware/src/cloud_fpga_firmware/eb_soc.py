@@ -1,4 +1,4 @@
-"""The CPU-free platform: LiteEth hardware UDP/IP + Etherbone (MRG_PLATFORM=etherbone).
+"""The CPU-free platform, the default: LiteEth hardware UDP/IP + Etherbone.
 
 Same board, same user-design wrapper (WishboneCDC, optional solve counter and
 GPIO), same identity ROM placeholder, but no VexRiscv, ROM, SRAM, firmware or
@@ -33,7 +33,7 @@ Compared with stock LiteEth Etherbone (``LiteEthEtherbone``), this platform:
 * counts executed records (status RECORDS) so a host can tell, after a lost
   reply, how many of its requests ran.
 
-Run on hardware: build with MRG_PLATFORM=etherbone (soc.py dispatches here).
+Run on hardware: build with MRG_PLATFORM unset or etherbone (soc.py dispatches here).
 """
 
 from liteeth.common import (
@@ -708,7 +708,7 @@ class _RMIIPads:
 
 
 class CloudFPGAEtherboneSoC(LiteXModule):
-    """The board top level for MRG_PLATFORM=etherbone."""
+    """The board top level for MRG_PLATFORM=etherbone (the default)."""
 
     def __init__(
         self,

@@ -75,13 +75,16 @@ def export_soc(
     sys_clk_freq: int | None = None,
     top: str | None = None,
 ) -> Path:
-    """Generate the full LiteX SoC gateware (CPU + Ethernet + user design).
+    """Generate the full LiteX SoC gateware (control plane + user design).
 
-    Runs the LiteX builder with run=False, so it emits the gateware Verilog,
-    yosys script, .lpf constraints and a build script — but does NOT run the
-    toolchain. We drive yosys/nextpnr ourselves (see toolchain.pnr_soc) to get a
-    report. ROM is left empty: its *contents* don't change resource/timing, only
-    the firmware bytes, so no riscv-gcc is needed for the report.
+    The SoC is the platform the cloud builds (``MRG_PLATFORM``): the CPU-free
+    Etherbone SoC by default, or the VexRiscv + LiteEth SoC with
+    ``MRG_PLATFORM=cpu``. Runs the LiteX builder with run=False, so it emits
+    the gateware Verilog, yosys script, .lpf constraints and a build script —
+    but does NOT run the toolchain. We drive yosys/nextpnr ourselves (see
+    toolchain.pnr_soc) to get a report. On the CPU platform the ROM is left
+    empty: its *contents* don't change resource/timing, only the firmware
+    bytes, so no riscv-gcc is needed for the report.
 
     ``top`` is the same optional Verilog disambiguator as ``export_core``.
 
@@ -94,6 +97,16 @@ def export_soc(
     # the PLL + timing target together (same lever the orchestrator uses).
     if sys_clk_freq:
         os.environ["MRG_SYS_CLK_FREQ"] = str(sys_clk_freq)
+
+    from cloud_fpga_firmware.memmap import platform_from_env
+
+    out = work / "soc"
+    if platform_from_env() == "etherbone":
+        from cloud_fpga_firmware.eb_soc import build_eb_soc
+
+        # Runs the same primitive check as the cloud build.
+        build_eb_soc(str(verilog), str(out), compile_gateware=False)
+        return out / "gateware"
 
     from litex.soc.integration.builder import Builder
 
@@ -114,7 +127,6 @@ def export_soc(
         gpio=read_gpio_spec(verilog),
         spiflash=read_spiflash_spec(verilog),
     )
-    out = work / "soc"
     Builder(
         soc, output_dir=str(out), compile_gateware=True, compile_software=False
     ).build(build_name="cloud_fpga_soc", run=False)
