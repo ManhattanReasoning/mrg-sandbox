@@ -19,7 +19,7 @@ MAX_ARCHIVE_BYTES = 8 * 1024 * 1024
 MAX_SOURCE_BYTES = 16 * 1024 * 1024
 MAX_FILES = 128
 MANIFEST = "mrg-project.json"
-SUFFIXES = {".py", ".v", ".vh", ".mem", ".hex"}
+SUFFIXES = {".py", ".v", ".vh", ".sv", ".svh", ".mem", ".hex"}
 
 
 def _valid_path(name: str) -> bool:
@@ -86,12 +86,16 @@ def _read_project(data: bytes) -> tuple[str, dict[str, bytes], list[str]]:
             if (
                 not isinstance(main, str)
                 or main not in files
-                or PurePosixPath(main).suffix not in {".py", ".v"}
+                or PurePosixPath(main).suffix not in {".py", ".v", ".sv"}
             ):
-                raise ValueError("Entrypoint must name a bundled .py or .v file")
+                raise ValueError("Entrypoint must name a bundled .py, .v or .sv file")
             units = manifest.get(
                 "verilog_sources",
-                sorted(name for name in files if name != main and name.endswith(".v")),
+                sorted(
+                    name
+                    for name in files
+                    if name != main and name.endswith((".v", ".sv"))
+                ),
             )
             if (
                 not isinstance(units, list)
@@ -99,7 +103,7 @@ def _read_project(data: bytes) -> tuple[str, dict[str, bytes], list[str]]:
                     not isinstance(name, str)
                     or name not in files
                     or name == main
-                    or not name.endswith(".v")
+                    or not name.endswith((".v", ".sv"))
                     for name in units
                 )
                 or len(set(units)) != len(units)
