@@ -54,3 +54,33 @@ def test_missing_child_module_fails(tmp_path):
     """)
     with pytest.raises(CalledProcessError):
         export_verilog_design(str(design), str(tmp_path / "out"))
+
+
+@pytest.mark.skipif(shutil.which("yosys") is None, reason="yosys not installed")
+def test_export_systemverilog_child_module_and_header(tmp_path):
+    (tmp_path / "defs.svh").write_text("localparam logic [31:0] VALUE = 32'h1234;\n")
+    helper = tmp_path / "child.sv"
+    helper.write_text(
+        "module child(input logic clk, input logic [31:0] d [2],\n"
+        "output logic [31:0] q);\n"
+        "always_ff @(posedge clk) q <= d[0] ^ d[1];\nendmodule\n"
+    )
+    design = tmp_path / "design.sv"
+    design.write_text("""`include "defs.svh"
+        module main(
+        input logic clk, rst, wb_cyc, wb_stb, wb_we,
+        input logic [8:0] wb_adr, input logic [31:0] wb_dat_w, input logic [3:0] wb_sel,
+        output logic [31:0] wb_dat_r, output logic wb_ack);
+        logic [31:0] d [2];
+        assign d = '{wb_dat_w, VALUE};
+        child sub(.clk(clk), .d(d), .q(wb_dat_r));
+        assign wb_ack = wb_cyc & wb_stb;
+        endmodule
+    """)
+    result = export_verilog_design(
+        str(design),
+        str(tmp_path / "out"),
+        sources=[str(helper)],
+        include_dirs=[str(tmp_path)],
+    )
+    assert "module user_design" in open(result).read()
