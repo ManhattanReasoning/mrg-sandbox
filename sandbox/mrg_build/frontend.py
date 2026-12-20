@@ -57,7 +57,7 @@ def export_core(
 
     out_dir = work / "export"
     out_dir.mkdir(parents=True, exist_ok=True)
-    if design_py.suffix == ".v":
+    if design_py.suffix in (".v", ".sv"):
         from cloud_fpga_firmware.export import export_verilog_design
 
         verilog = export_verilog_design(str(design_py.resolve()), str(out_dir), top)
