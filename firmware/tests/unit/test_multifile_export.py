@@ -71,8 +71,8 @@ def test_export_systemverilog_child_module_and_header(tmp_path):
         input logic clk, rst, wb_cyc, wb_stb, wb_we,
         input logic [8:0] wb_adr, input logic [31:0] wb_dat_w, input logic [3:0] wb_sel,
         output logic [31:0] wb_dat_r, output logic wb_ack);
-        logic [31:0] d [2];
-        assign d = '{wb_dat_w, VALUE};
+        logic [31:0] d [2] = '{VALUE, VALUE};
+        always_ff @(posedge clk) if (wb_we) d[wb_adr[0]] <= wb_dat_w;
         child sub(.clk(clk), .d(d), .q(wb_dat_r));
         assign wb_ack = wb_cyc & wb_stb;
         endmodule
@@ -83,4 +83,6 @@ def test_export_systemverilog_child_module_and_header(tmp_path):
         sources=[str(helper)],
         include_dirs=[str(tmp_path)],
     )
-    assert "module user_design" in open(result).read()
+    output = open(result).read()
+    assert "module user_design" in output
+    assert "$bwmux" not in output

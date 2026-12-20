@@ -184,7 +184,8 @@ def _read_verilog(design_path, sources=(), include_dirs=(), top=None):
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", top):
                 raise ValueError(f"Invalid top module name: {top!r}")
             flags += " --top " + top
-        return f"plugin -i slang\nread_slang {flags} {' '.join(paths)}\n"
+        # write_verilog can't express slang's $bwmux cells: lower them.
+        return f"plugin -i slang\nread_slang {flags} {' '.join(paths)}\nbwmuxmap\n"
     return "read_verilog " + includes + " " + " ".join(map(quote, paths)) + "\n"
 
 
