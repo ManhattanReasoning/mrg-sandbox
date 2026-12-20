@@ -169,6 +169,17 @@ def _read_verilog(design_path, sources=(), include_dirs=()):
             "Verilog include directories must not contain spaces or special characters"
         )
     includes = " ".join("-I" + path for path in include_paths)
+    if any(path.endswith((".sv", ".svh")) for path in paths):
+        # SystemVerilog: yosys-slang reads the whole bundle. It does not unquote
+        # paths. Unknown modules stay cells: ECP5 primitives are read later and
+        # `hierarchy -check` rejects anything else.
+        paths = [os.path.abspath(path) for path in paths]
+        if any(not re.fullmatch(r"[A-Za-z0-9_./-]+", path) for path in paths):
+            raise ValueError(
+                "SystemVerilog paths must not contain spaces or special characters"
+            )
+        flags = "--ignore-unknown-modules " + includes
+        return f"plugin -i slang\nread_slang {flags} {' '.join(paths)}\n"
     return "read_verilog " + includes + " " + " ".join(map(quote, paths)) + "\n"
 
 
@@ -482,11 +493,11 @@ def export_user_design(design_path, out_dir, project_root=None):
 
 
 def _infer_lang(design_path):
-    """Design language from a file extension: .py -> amaranth, .v -> verilog."""
+    """Design language from a file extension: .py -> amaranth, .v/.sv -> verilog."""
     ext = os.path.splitext(design_path)[1].lower()
     if ext == ".py":
         return "amaranth"
-    if ext == ".v":
+    if ext in (".v", ".sv"):
         return "verilog"
     raise SystemExit(
         f"Cannot infer design language from {design_path!r} (extension "
