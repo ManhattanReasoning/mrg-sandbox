@@ -202,7 +202,7 @@ def export_design(design_path: Path, build_dir: Path, top: str | None = None) ->
         cmd += ["--top", top]
     if project_root is not None:
         cmd += ["--project-root", str(project_root)]
-    if design_path.suffix == ".v":
+    if design_path.suffix in (".v", ".sv"):
         for source in sources:
             cmd += ["--source", str(source)]
         for directory in includes:

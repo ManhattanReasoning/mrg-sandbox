@@ -150,7 +150,7 @@ def _verilog_wb_contract_str():
     ) + f"; plus {contract_str()}; plus {spiflash.contract_str()}"
 
 
-def _read_verilog(design_path, sources=(), include_dirs=()):
+def _read_verilog(design_path, sources=(), include_dirs=(), top=None):
     # Quote every path for Yosys scripts; reject script delimiters even for
     # direct local CLI callers (cloud bundles already restrict path names).
     def quote(path):
@@ -169,10 +169,27 @@ def _read_verilog(design_path, sources=(), include_dirs=()):
             "Verilog include directories must not contain spaces or special characters"
         )
     includes = " ".join("-I" + path for path in include_paths)
+    if any(path.endswith((".sv", ".svh")) for path in paths):
+        # SystemVerilog: yosys-slang reads the whole bundle. It does not unquote
+        # paths. Unknown modules stay cells: ECP5 primitives are read later and
+        # `hierarchy -check` rejects anything else.
+        paths = [os.path.abspath(path) for path in paths]
+        if any(not re.fullmatch(r"[A-Za-z0-9_./-]+", path) for path in paths):
+            raise ValueError(
+                "SystemVerilog paths must not contain spaces or special characters"
+            )
+        flags = "--ignore-unknown-modules " + includes
+        if top is not None:
+            # Elaborate only the top, so extra modules (testbenches) are skipped.
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", top):
+                raise ValueError(f"Invalid top module name: {top!r}")
+            flags += " --top " + top
+        # write_verilog can't express slang's $bwmux cells: lower them.
+        return f"plugin -i slang\nread_slang {flags} {' '.join(paths)}\nbwmuxmap\n"
     return "read_verilog " + includes + " " + " ".join(map(quote, paths)) + "\n"
 
 
-def _module_ports(design_path, sources=(), include_dirs=()):
+def _module_ports(design_path, sources=(), include_dirs=(), top=None):
     """{module: {port: (width, direction)}} for every module in a Verilog file.
 
     Reads the file with yosys and inspects its own JSON netlist -- ports are
@@ -182,7 +199,7 @@ def _module_ports(design_path, sources=(), include_dirs=()):
         json_path = os.path.join(tmp, "modules.json")
         script_path = os.path.join(tmp, "inspect.ys")
         with open(script_path, "w") as f:
-            f.write(_read_verilog(design_path, sources, include_dirs))
+            f.write(_read_verilog(design_path, sources, include_dirs, top))
             # write_json's JSON backend rejects modules with unprocessed
             # always blocks ("contains processes"); proc doesn't touch ports.
             f.write("proc\n")
@@ -294,9 +311,9 @@ def resolve_verilog_top(design_path, top=None, sources=(), include_dirs=()):
             (with no `top`) zero or more than one module in the file does.
     """
     modules = (
-        _module_ports(design_path, sources, include_dirs)
+        _module_ports(design_path, sources, include_dirs, top)
         if sources or include_dirs
-        else _module_ports(design_path)
+        else _module_ports(design_path, top=top)
     )
 
     if top is not None:
@@ -351,7 +368,7 @@ def export_verilog_design(design_path, out_dir, top=None, sources=(), include_di
     # Script file rather than -p so paths with spaces survive.
     ys_path = os.path.join(out_dir, "user_design.ys")
     with open(ys_path, "w") as f:
-        f.write(_read_verilog(design_path, sources, include_dirs))
+        f.write(_read_verilog(design_path, sources, include_dirs, resolved_top))
         f.write(_READ_ECP5_CELLS)
         f.write(f"hierarchy -check -top {resolved_top}\n")
         f.write("proc; opt\n")
@@ -482,11 +499,11 @@ def export_user_design(design_path, out_dir, project_root=None):
 
 
 def _infer_lang(design_path):
-    """Design language from a file extension: .py -> amaranth, .v -> verilog."""
+    """Design language from a file extension: .py -> amaranth, .v/.sv -> verilog."""
     ext = os.path.splitext(design_path)[1].lower()
     if ext == ".py":
         return "amaranth"
-    if ext == ".v":
+    if ext in (".v", ".sv"):
         return "verilog"
     raise SystemExit(
         f"Cannot infer design language from {design_path!r} (extension "

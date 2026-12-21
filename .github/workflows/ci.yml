@@ -21,6 +21,9 @@ jobs:
       # (ecpunpack/ecpbram/ecppack) run instead of self-skipping.
       - uses: YosysHQ/setup-oss-cad-suite@v3
         with:
+          # The image's OSS_CAD_DATE (sandbox/Dockerfile): test the toolchain
+          # production runs. Bump the two together.
+          version: '2026-06-18'
           # Authenticated release lookup; the anonymous API limit is shared
           # per runner IP and was hit in CI.
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -53,6 +56,9 @@ jobs:
       # when docker image / board aren't present).
       - uses: YosysHQ/setup-oss-cad-suite@v3
         with:
+          # The image's OSS_CAD_DATE (sandbox/Dockerfile): test the toolchain
+          # production runs. Bump the two together.
+          version: '2026-06-18'
           # Authenticated release lookup; the anonymous API limit is shared
           # per runner IP and was hit in CI.
           github-token: ${{ secrets.GITHUB_TOKEN }}
