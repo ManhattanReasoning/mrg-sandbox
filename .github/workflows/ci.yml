@@ -23,7 +23,7 @@ jobs:
         with:
           # The image's OSS_CAD_DATE (sandbox/Dockerfile): test the toolchain
           # production runs. Bump the two together.
-          version: '2026-06-18'
+          version: '2026-12-21'
           # Authenticated release lookup; the anonymous API limit is shared
           # per runner IP and was hit in CI.
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -58,7 +58,7 @@ jobs:
         with:
           # The image's OSS_CAD_DATE (sandbox/Dockerfile): test the toolchain
           # production runs. Bump the two together.
-          version: '2026-06-18'
+          version: '2026-12-21'
           # Authenticated release lookup; the anonymous API limit is shared
           # per runner IP and was hit in CI.
           github-token: ${{ secrets.GITHUB_TOKEN }}

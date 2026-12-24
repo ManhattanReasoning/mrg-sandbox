@@ -19,8 +19,9 @@ env:
   # GHCR repository names must be lowercase; github.repository_owner is
   # mixed-case (ManhattanReasoning), so hardcode the lowercased owner.
   IMAGE: ghcr.io/manhattanreasoning/mrg-sandbox
-  # Keep in sync with sandbox/Dockerfile's OSS_CAD_DATE default.
-  OSS_CAD_DATE: "2026-06-18"
+  # Keep in sync with sandbox/Dockerfile's OSS_CAD_DATE default. Bundles from
+  # 2026-12-23 on rename the slang plugin to sv-elab (see the Dockerfile).
+  OSS_CAD_DATE: "2026-12-21"
 
 jobs:
   build-and-push:
