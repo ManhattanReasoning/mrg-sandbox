@@ -32,8 +32,8 @@ _WB = """
     output reg [31:0] wb_dat_r, output reg wb_ack"""
 
 
-def _design(tmp_path, body, extra=""):
-    path = tmp_path / "design.v"
+def _design(tmp_path, body, extra="", suffix=".v"):
+    path = tmp_path / ("design" + suffix)
     path.write_text(
         textwrap.dedent(
             f"""
@@ -138,6 +138,50 @@ def test_refused_at_verilog_export(tmp_path, name):
     # cell); a refusal by the check names what it refused.
     if exc.type is SystemExit:
         assert "Refused design" in str(exc.value) and match in str(exc.value)
+
+
+@pytest.mark.parametrize("name", sorted(ATTACKS))
+def test_refused_at_systemverilog_export(tmp_path, name):
+    """The same designs as .sv, read by yosys-slang instead of read_verilog."""
+    from cloud_fpga_firmware.export import export_verilog_design
+
+    body, extra, match = ATTACKS[name]
+    path = _design(tmp_path, body, extra, suffix=".sv")
+    with pytest.raises((SystemExit, subprocess.CalledProcessError)) as exc:
+        export_verilog_design(str(path), str(tmp_path / "o"))
+    if exc.type is SystemExit:
+        assert "Refused design" in str(exc.value) and match in str(exc.value)
+
+
+@pytest.mark.parametrize("name", ["usrmclk", "output_buffer", "bidir_buffer", "jtag"])
+def test_systemverilog_primitive_reaches_the_check(tmp_path, name):
+    """slang must keep an ECP5 primitive as an instance, not elaborate yosys's
+    simulation model of it into plain logic that the check cannot see."""
+    from cloud_fpga_firmware.export import export_verilog_design
+
+    body, extra, match = ATTACKS[name]
+    path = _design(tmp_path, body, extra, suffix=".sv")
+    with pytest.raises(SystemExit, match=f"Refused design.*{match}"):
+        export_verilog_design(str(path), str(tmp_path / "o"))
+
+
+def test_systemverilog_parameterised_primitives_export(tmp_path):
+    """A .sv design can instantiate fabric primitives with parameters set."""
+    from cloud_fpga_firmware.export import export_verilog_design
+
+    body = """
+    wire [35:0] q;
+    DP16KD #(.DATA_WIDTH_A(9), .DATA_WIDTH_B(9))
+        ram (.CLKA(clk), .CLKB(clk), .DOB0(leak));
+    wire z;
+    (* keep *) LUT4 #(.INIT(16'h8000))
+        l (.A(wb_we), .B(wb_cyc), .C(wb_stb), .D(rst), .Z(z));
+    """
+    path = _design(tmp_path, body, suffix=".sv")
+    out = open(export_verilog_design(str(path), str(tmp_path / "o"))).read()
+    assert "DP16KD" in out and ".DATA_WIDTH_A(32'd9)" in out
+    # LUT4 stays a primitive instance rather than being elaborated from its model.
+    assert "LUT4" in out and "module LUT4" not in out
 
 
 def test_allowed_fabric_primitives_pass(tmp_path):
