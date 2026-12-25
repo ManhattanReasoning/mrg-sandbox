@@ -96,6 +96,10 @@ def _yosys_synth(src: Path, top: str, work: Path) -> tuple[Path, dict[str, int],
     # Paths are double-quoted: repo paths may contain spaces and yosys splits
     # its -p script on whitespace unless quoted.
     script = (
+        # cloud_fpga_firmware.primitives.VERILOG_DEFAULTS: Yosys 0.72's default
+        # unroll limit (4000) rejects a block-RAM initial loop, and synth_ecp5's
+        # own library read would reset a read_verilog option.
+        "verilog_defaults -add -unroll-limit 1048576; "
         f'read_verilog "{src}"; '
         f'synth_ecp5 -top {top} -json "{netlist}"; '
         f'tee -q -o "{stat}" stat -json'

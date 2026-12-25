@@ -33,6 +33,17 @@ import re
 import subprocess
 import tempfile
 
+#: First line of every Yosys script that reads a user's Verilog. Yosys 0.72
+#: added a default limit of 4000 iterations per unrolled ``for`` loop, which
+#: rejects an ordinary ``initial`` loop clearing a framebuffer or a block RAM
+#: ("loop variable \\i exceeds unroll limit 4000"). Older Yosys had no limit;
+#: 2**20 covers every memory the ECP5 holds, one word per pass. It has to be a
+#: default, not a ``read_verilog`` option: any later ``read_verilog`` (the ECP5
+#: cell library, synth_ecp5's own) resets the option, and ``hierarchy`` then
+#: re-elaborates a parameterised module under the reset limit.
+#: mrg_build/toolchain.py keeps the same line.
+VERILOG_DEFAULTS = "verilog_defaults -add -unroll-limit 1048576"
+
 # ECP5 primitives that stay inside the fabric: logic, carry, distributed and
 # block RAM, DSP, clocking (PLL, dividers, clock muxes and buffers), the
 # on-chip oscillator and temperature sensor.
@@ -208,6 +219,7 @@ def check_user_design(verilog_paths) -> None:
         il_path = os.path.join(tmp, "design.il")
         script = os.path.join(tmp, "prims.ys")
         with open(script, "w") as f:
+            f.write(VERILOG_DEFAULTS + "\n")
             for path in verilog_paths:
                 f.write(f'read_verilog "{os.path.abspath(path)}"\n')
             f.write(f'write_rtlil {_rtlil_readable_flag()} "{il_path}"\n')
