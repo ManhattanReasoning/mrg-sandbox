@@ -50,7 +50,7 @@ from .gpio import (
     module_interface,
     split_ports,
 )
-from .primitives import PrimitiveError, check_user_design
+from .primitives import VERILOG_DEFAULTS, PrimitiveError, check_user_design
 
 # The Wishbone B4 slave contract every user design exposes; soc.py binds
 # these by name. clk/rst are omitted -- Amaranth adds them automatically for
@@ -232,7 +232,14 @@ def _read_verilog(design_path, sources=(), include_dirs=(), top=None):
         # write_verilog can't express slang's $bwmux cells: lower them.
         read = f"read_slang {flags} {' '.join(paths)}"
         return f"plugin -i {SLANG_PLUGIN}\n{read}\nbwmuxmap\n"
-    return "read_verilog " + includes + " " + " ".join(map(quote, paths)) + "\n"
+    return (
+        VERILOG_DEFAULTS
+        + "\nread_verilog "
+        + includes
+        + " "
+        + " ".join(map(quote, paths))
+        + "\n"
+    )
 
 
 def _module_ports(design_path, sources=(), include_dirs=(), top=None):
