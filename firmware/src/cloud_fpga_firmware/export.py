@@ -32,6 +32,7 @@ CLI:
 """
 
 import argparse
+import functools
 import importlib.util
 import json
 import os
@@ -150,6 +151,50 @@ def _verilog_wb_contract_str():
     ) + f"; plus {contract_str()}; plus {spiflash.contract_str()}"
 
 
+# The yosys plugin that provides read_slang. oss-cad-suite bundles up to
+# 2026-12-22 ship it as `slang`; from 2026-12-23 it is renamed `sv-elab` and
+# there is no slang.so, so bumping OSS_CAD_DATE past that changes this name.
+SLANG_PLUGIN = "slang"
+
+
+@functools.cache
+def _slang_ecp5_library():
+    """read_slang flags that declare the ECP5 primitives as blackboxes.
+
+    yosys-slang (sv-elab) no longer accepts --ignore-unknown-modules, so a
+    SystemVerilog design that instantiates a primitive needs its definition at
+    elaboration time, parameters included. yosys's own ECP5 models are given as
+    library files (-v), and every module in them is marked blackboxed:
+    otherwise slang would elaborate a model such as LUT4 or an I/O buffer into
+    plain logic, and _check_primitives would no longer see the instance.
+    """
+    datdir = subprocess.run(
+        ["yosys-config", "--datdir"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    ecp5 = os.path.join(datdir, "ecp5")
+    libs = [os.path.join(ecp5, name) for name in ("cells_sim.v", "cells_bb.v")]
+    if any(not re.fullmatch(r"[A-Za-z0-9_./-]+", path) for path in [ecp5, *libs]):
+        raise ValueError(f"Unsupported character in the yosys data directory {ecp5!r}")
+    with tempfile.TemporaryDirectory() as tmp:
+        # Every port of every library module, as "MODULE/PORT" lines.
+        list_path = os.path.join(tmp, "cells.txt")
+        subprocess.run(
+            ["yosys", "-q", "-p",
+             f"read_verilog -lib {' '.join(libs)}; select -write {list_path} =*"],
+            check=True,
+        )
+        with open(list_path) as f:
+            modules = sorted({line.split("/")[0] for line in f if line.strip()})
+    flags = ["-I" + ecp5]
+    flags += ["-v " + path for path in libs]
+    flags += [
+        "--blackboxed-module " + name
+        for name in modules
+        if re.fullmatch(r"\w+", name)
+    ]
+    return " ".join(flags)
+
+
 def _read_verilog(design_path, sources=(), include_dirs=(), top=None):
     # Quote every path for Yosys scripts; reject script delimiters even for
     # direct local CLI callers (cloud bundles already restrict path names).
@@ -171,21 +216,22 @@ def _read_verilog(design_path, sources=(), include_dirs=(), top=None):
     includes = " ".join("-I" + path for path in include_paths)
     if any(path.endswith((".sv", ".svh")) for path in paths):
         # SystemVerilog: yosys-slang reads the whole bundle. It does not unquote
-        # paths. Unknown modules stay cells: ECP5 primitives are read later and
-        # `hierarchy -check` rejects anything else.
+        # paths. ECP5 primitives come from its library (_slang_ecp5_library);
+        # an instance of any other undefined module is an elaboration error.
         paths = [os.path.abspath(path) for path in paths]
         if any(not re.fullmatch(r"[A-Za-z0-9_./-]+", path) for path in paths):
             raise ValueError(
                 "SystemVerilog paths must not contain spaces or special characters"
             )
-        flags = "--ignore-unknown-modules " + includes
+        flags = _slang_ecp5_library() + " " + includes
         if top is not None:
             # Elaborate only the top, so extra modules (testbenches) are skipped.
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", top):
                 raise ValueError(f"Invalid top module name: {top!r}")
             flags += " --top " + top
         # write_verilog can't express slang's $bwmux cells: lower them.
-        return f"plugin -i slang\nread_slang {flags} {' '.join(paths)}\nbwmuxmap\n"
+        read = f"read_slang {flags} {' '.join(paths)}"
+        return f"plugin -i {SLANG_PLUGIN}\n{read}\nbwmuxmap\n"
     return "read_verilog " + includes + " " + " ".join(map(quote, paths)) + "\n"
 
 

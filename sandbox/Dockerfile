@@ -14,15 +14,20 @@
 # releases at github.com/YosysHQ/oss-cad-suite-build/releases — set a real date.
 FROM ubuntu:24.04
 
-# Pinned to the same bundle the host dev toolchain uses (yosys 0.66 / nextpnr
-# 0.10), so local-host reports and image reports come from identical tools.
-# The previous 2026-02-22 pin (yosys 0.62) aborts synthesis with std::bad_alloc
-# on large designs (~50-core SKI GA, ~92% LUT); 0.66 synthesizes the same
-# design in ~2 GB. See Manhattan-Reasoning-Cloud#79.
+# Pinned to 2026-12-21 (yosys 0.72+34 / nextpnr 0.11.1). Earlier pins:
+# - 2026-06-18 (yosys 0.66) maps narrow signed comparisons with a negative
+#   constant to the wrong logic, e.g. a 3-bit `$signed(x) < -3` became a
+#   constant 1 (#51; fixed upstream in cmp2lut.v, first in 2026-08-15).
+#   sandbox/tests/test_yosys_signed_cmp.py guards against it.
+# - 2026-02-22 (yosys 0.62) aborts synthesis with std::bad_alloc on large
+#   designs (~50-core SKI GA, ~92% LUT) (#26).
+# Bundles from 2026-12-23 on ship yosys-slang renamed as the `sv-elab` plugin
+# and no slang.so: the next bump past that must also change SLANG_PLUGIN in
+# firmware/src/cloud_fpga_firmware/export.py, or SystemVerilog builds break.
 # TARGETARCH is set automatically by buildx per --platform (amd64/arm64); map
 # it to oss-cad-suite's own arch naming so a multi-platform build pulls the
 # matching bundle instead of running amd64 under emulation on arm64 hosts.
-ARG OSS_CAD_DATE=2026-06-18
+ARG OSS_CAD_DATE=2026-12-21
 ARG TARGETARCH
 ENV DEBIAN_FRONTEND=noninteractive
 
