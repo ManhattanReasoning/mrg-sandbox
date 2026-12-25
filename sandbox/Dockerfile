@@ -65,20 +65,34 @@ ENV PATH=/opt/oss-cad-suite/bin:${PATH}
 # pinned itself: without --dev it re-downloads itself and the repo list from master, and
 # --dev switches the clone URLs to SSH. So it runs as usual, then these two are moved back.
 # Changing either SHA changes every cloud build: do it on purpose, and test on a board.
+#
+# Migen (LiteX is written on it) is pinned the same way, and fetched from an unmodified
+# mirror, github.com/ManhattanReasoning/migen: git.m-labs.hk drops TLS connections from
+# GitHub's runners, which failed this image's publish. MIGEN_SHA (2024-12-02) is the
+# commit every image up to 949214a50695 had; upstream master moved on 2026-12-02..08
+# (Mux, constant wrapping, naming), which would change the generated SoC. To bump it:
+# fetch upstream into the mirror (`git fetch https://git.m-labs.hk/M-Labs/migen.git
+# master` from a machine it doesn't block, push), set MIGEN_SHA, test on a board.
 ARG LITEX_SHA=722f8ea29da043142bd50cfd7981e62b80d8e1d6
 ARG LITEETH_SHA=276c9e37fb4d92a5c0f30d39a51c20f42a59cf93
+ARG MIGEN_SHA=4c2ae8dfeea37f235b52acb8166f12acaaae4f7c
+ARG MIGEN_MIRROR=https://github.com/ManhattanReasoning/migen.git
 RUN python3 -m venv /opt/venv
 ENV PATH=/opt/venv/bin:${PATH}
 RUN pip install --no-cache-dir --upgrade pip meson \
+    && git config --global url."${MIGEN_MIRROR}".insteadOf https://git.m-labs.hk/M-Labs/migen.git \
     && mkdir -p /opt/litex-src && cd /opt/litex-src \
     && curl -fsSL -O https://raw.githubusercontent.com/enjoy-digital/litex/master/litex_setup.py \
     && python litex_setup.py --init --install \
     && git -C litex checkout --quiet "${LITEX_SHA}" \
     && git -C liteeth checkout --quiet "${LITEETH_SHA}" \
+    && git -C migen checkout --quiet "${MIGEN_SHA}" \
     && pip install --no-cache-dir --no-deps --no-build-isolation \
-        --editable ./litex --editable ./liteeth \
+        --editable ./litex --editable ./liteeth --editable ./migen \
     && test "$(git -C litex rev-parse HEAD)" = "${LITEX_SHA}" \
     && test "$(git -C liteeth rev-parse HEAD)" = "${LITEETH_SHA}" \
+    && test "$(git -C migen rev-parse HEAD)" = "${MIGEN_SHA}" \
+    && git config --global --unset url."${MIGEN_MIRROR}".insteadOf \
     && python -c "import litex, liteeth; print('LiteX', litex.__file__); print('LiteEth', liteeth.__file__)" \
     && pip install --no-cache-dir "amaranth>=0.5"
 
